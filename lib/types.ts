@@ -1,0 +1,125 @@
+/** Shared domain types for the research platform. */
+
+export type PeriodType = "annual" | "quarterly";
+
+/** A single normalized fiscal period of financial data. */
+export interface Period {
+  /** Stable key: "2024" for annual, "2024-Q3" for quarterly. */
+  key: string;
+  /** Fiscal year the period belongs to. */
+  fiscalYear: number;
+  /** "FY" | "Q1".."Q4" */
+  fiscalPeriod: string;
+  /** Period end date, ISO yyyy-mm-dd. */
+  end: string;
+  /** Period start date for duration concepts, ISO yyyy-mm-dd. */
+  start?: string;
+  /** SEC accession number of the filing this figure was first reported in. */
+  accession?: string;
+  /** Date the source filing was submitted. */
+  filed?: string;
+  /** Source form, e.g. "10-K" or "10-Q". */
+  form?: string;
+}
+
+/** Every canonical line item we extract. Keys are stable across the app. */
+export type LineItemKey =
+  // Income statement
+  | "revenue"
+  | "costOfRevenue"
+  | "grossProfit"
+  | "researchAndDevelopment"
+  | "sellingGeneralAndAdmin"
+  | "operatingExpenses"
+  | "operatingIncome"
+  | "interestExpense"
+  | "pretaxIncome"
+  | "incomeTaxExpense"
+  | "netIncome"
+  | "epsBasic"
+  | "epsDiluted"
+  | "sharesBasic"
+  | "sharesDiluted"
+  // Balance sheet
+  | "cashAndEquivalents"
+  | "shortTermInvestments"
+  | "receivables"
+  | "inventory"
+  | "totalCurrentAssets"
+  | "totalAssets"
+  | "accountsPayable"
+  | "totalCurrentLiabilities"
+  | "totalLiabilities"
+  | "shortTermDebt"
+  | "longTermDebt"
+  | "totalEquity"
+  | "retainedEarnings"
+  | "sharesOutstanding"
+  // Cash flow
+  | "operatingCashFlow"
+  | "capex"
+  | "investingCashFlow"
+  | "financingCashFlow"
+  | "depreciationAmortization"
+  | "stockBasedCompensation"
+  | "dividendsPaid"
+  | "buybacks";
+
+export type Statement = "income" | "balance" | "cashflow";
+
+/** A value for one line item in one period, with provenance. */
+export interface FactValue {
+  value: number;
+  /** The us-gaap/dei tag the number came from — shown in the UI for auditability. */
+  tag: string;
+  form?: string;
+  filed?: string;
+  accession?: string;
+  /** True when we computed it rather than reading it directly from a filing. */
+  derived?: boolean;
+}
+
+/** Financial data for one company, organized as line item -> period key -> value. */
+export type FactTable = Partial<Record<LineItemKey, Record<string, FactValue>>>;
+
+export interface CompanyProfile {
+  cik: string;
+  ticker: string;
+  name: string;
+  sic?: string;
+  sicDescription?: string;
+  exchange?: string;
+  fiscalYearEnd?: string;
+}
+
+export interface Financials {
+  profile: CompanyProfile;
+  /** Periods sorted oldest -> newest. */
+  annual: Period[];
+  quarterly: Period[];
+  facts: FactTable;
+  /** When this payload was assembled. */
+  fetchedAt: string;
+}
+
+export interface PricePoint {
+  date: string;
+  close: number;
+  volume?: number;
+}
+
+export interface PriceHistory {
+  ticker: string;
+  points: PricePoint[];
+  latest: number | null;
+  /** Percent change over the trailing window, as a fraction. */
+  change1y: number | null;
+  source: string;
+  fetchedAt: string;
+}
+
+export interface TickerRecord {
+  ticker: string;
+  cik: string;
+  name: string;
+}

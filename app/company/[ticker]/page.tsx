@@ -1,0 +1,162 @@
+import { StaticChart } from "@/components/charts/StaticChart";
+import { loadCompanyOrNotFound } from "@/lib/company-data";
+import { formatCurrency, formatDate, formatMetric, formatPercent } from "@/lib/format";
+import { METRIC_BY_KEY, computeMetricSeries, cagr } from "@/lib/metrics";
+import type { LineItemKey } from "@/lib/types";
+
+export default async function OverviewPage({ params }: { params: Promise<{ ticker: string }> }) {
+  const { ticker } = await params;
+  const { financials, prices, marketCap, enterpriseValue } = await loadCompanyOrNotFound(ticker);
+
+  const annualKeys = financials.annual.map((p) => p.key);
+  const recent = annualKeys.slice(-10);
+  const latest = annualKeys.at(-1) ?? "";
+  const fact = (key: LineItemKey) => financials.facts[key]?.[latest]?.value ?? null;
+
+  function metricValue(key: string) {
+    const metric = METRIC_BY_KEY.get(key);
+    if (!metric) return null;
+    return computeMetricSeries(metric, financials.facts, annualKeys).at(-1) ?? null;
+  }
+
+  const revenueSeries = recent.map((k) => financials.facts.revenue?.[k]?.value ?? null);
+  const incomeSeries = recent.map((k) => financials.facts.netIncome?.[k]?.value ?? null);
+  const fcfSeries = recent.map((k) => {
+    const ocf = financials.facts.operatingCashFlow?.[k]?.value ?? null;
+    if (ocf === null) return null;
+    return ocf - (financials.facts.capex?.[k]?.value ?? 0);
+  });
+
+  const marginMetrics = ["grossMargin", "operatingMargin", "netMargin"] as const;
+  const marginSeries = marginMetrics.map((key) => {
+    const metric = METRIC_BY_KEY.get(key)!;
+    return {
+      name: metric.label,
+      values: computeMetricSeries(metric, financials.facts, recent),
+      unit: "percent" as const,
+    };
+  });
+
+  const revenueCagr = cagr(revenueSeries, Math.max(recent.length - 1, 1));
+
+  const headline = [
+    { label: "Revenue (FY)", value: formatCurrency(fact("revenue")) },
+    { label: "Net Income", value: formatCurrency(fact("netIncome")) },
+    { label: "Operating Margin", value: formatMetric(metricValue("operatingMargin"), "percent") },
+    { label: "Free Cash Flow", value: formatCurrency(fcfSeries.at(-1) ?? null) },
+    { label: "Return on Equity", value: formatMetric(metricValue("roe"), "percent") },
+    { label: "Enterprise Value", value: formatCurrency(enterpriseValue) },
+    { label: "Net Debt", value: formatMetric(metricValue("netDebt"), "currency") },
+    {
+      label: `Revenue CAGR (${recent.length - 1}y)`,
+      value: revenueCagr === null ? "—" : formatPercent(revenueCagr),
+    },
+  ];
+
+  return (
+    <div className="space-y-7">
+      <section>
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
+          {headline.map((item) => (
+            <div key={item.label} className="bg-raised px-4 py-3">
+              <div className="text-[11px] uppercase tracking-wide text-ink-faint">{item.label}</div>
+              <div className="tabular mt-1 text-[19px] font-semibold">{item.value}</div>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-[11.5px] text-ink-faint">
+          Fiscal year ended {formatDate(financials.annual.at(-1)?.end)} · Market cap{" "}
+          {formatCurrency(marketCap)}
+          {prices ? ` · ${prices.source}` : " · price data unavailable"}
+        </p>
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <Panel title="Revenue & Net Income" note={`Last ${recent.length} fiscal years`}>
+          <StaticChart
+            categories={recent.map((k) => `FY${k}`)}
+            series={[
+              { name: "Revenue", values: revenueSeries, unit: "currency" },
+              { name: "Net Income", values: incomeSeries, unit: "currency" },
+            ]}
+            kind="bar"
+            height={280}
+          />
+        </Panel>
+
+        <Panel title="Margins" note="Gross, operating, and net">
+          <StaticChart
+            categories={recent.map((k) => `FY${k}`)}
+            series={marginSeries}
+            kind="line"
+            height={280}
+          />
+        </Panel>
+
+        <Panel title="Free Cash Flow" note="Operating cash flow less capital expenditures">
+          <StaticChart
+            categories={recent.map((k) => `FY${k}`)}
+            series={[{ name: "Free Cash Flow", values: fcfSeries, unit: "currency" }]}
+            kind="bar"
+            height={260}
+          />
+        </Panel>
+
+        <Panel title="Price" note={prices ? "10-year split-adjusted close" : "Unavailable"}>
+          {prices?.points.length ? (
+            <StaticChart
+              // One point per month keeps a decade of daily closes readable.
+              categories={monthly(prices.points).map((p) => p.date.slice(0, 7))}
+              series={[
+                {
+                  name: "Close",
+                  values: monthly(prices.points).map((p) => p.close),
+                  unit: "perShare",
+                },
+              ]}
+              kind="line"
+              height={260}
+            />
+          ) : (
+            <p className="px-1 py-8 text-center text-[13px] text-ink-muted">
+              Price history is unavailable for this ticker.
+            </p>
+          )}
+        </Panel>
+      </section>
+    </div>
+  );
+}
+
+/** Thin daily closes to one per month so a ten-year line stays legible. */
+function monthly<T extends { date: string }>(points: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const point of points) {
+    const month = point.date.slice(0, 7);
+    if (seen.has(month)) continue;
+    seen.add(month);
+    out.push(point);
+  }
+  return out;
+}
+
+function Panel({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-raised p-4">
+      <div className="mb-1 flex items-baseline justify-between gap-3">
+        <h2 className="text-[13px] font-semibold">{title}</h2>
+        {note && <span className="text-[11px] text-ink-faint">{note}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}

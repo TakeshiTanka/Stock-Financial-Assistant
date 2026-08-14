@@ -1,0 +1,10 @@
+# Normalize line endings so the repo stores LF regardless of platform. Without
+# this, editing on Windows rewrites whole files as CRLF and every diff looks
+# like a full-file change.
+* text=auto eol=lf
+
+# Binary assets git should never try to normalize or diff as text.
+*.png binary
+*.jpg binary
+*.ico binary
+*.xlsx binary

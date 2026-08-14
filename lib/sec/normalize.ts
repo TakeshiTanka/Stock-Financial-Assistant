@@ -1,0 +1,513 @@
+import type { FactTable, LineItemKey, Period } from "@/lib/types";
+import { CONCEPTS, type ConceptDef } from "./concepts";
+
+/** One raw XBRL fact as returned by SEC's companyfacts endpoint. */
+export interface RawFact {
+  start?: string;
+  end: string;
+  val: number;
+  accn?: string;
+  fy?: number;
+  fp?: string;
+  form?: string;
+  filed?: string;
+  frame?: string;
+}
+
+export interface CompanyFacts {
+  cik: number;
+  entityName: string;
+  facts: Record<string, Record<string, { label?: string; units: Record<string, RawFact[]> }>>;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function toTime(iso: string): number {
+  // SEC dates are plain yyyy-mm-dd; parse as UTC so local timezone can't shift
+  // a period end across a day boundary and break the matching windows.
+  return Date.parse(`${iso}T00:00:00Z`);
+}
+
+function daysBetween(a: string, b: string): number {
+  return Math.abs(toTime(b) - toTime(a)) / DAY_MS;
+}
+
+function durationDays(fact: RawFact): number | null {
+  if (!fact.start || !fact.end) return null;
+  return (toTime(fact.end) - toTime(fact.start)) / DAY_MS;
+}
+
+/** Collect every fact across a concept's candidate tags, tagged with its source. */
+function gatherFacts(
+  companyFacts: CompanyFacts,
+  concept: ConceptDef,
+): Array<RawFact & { _tag: string }> {
+  const taxonomy = companyFacts.facts?.[concept.taxonomy];
+  if (!taxonomy) return [];
+
+  const out: Array<RawFact & { _tag: string }> = [];
+  for (const tag of concept.tags) {
+    const entry = taxonomy[tag];
+    if (!entry?.units) continue;
+    // Pick the unit matching the concept; USD for most things, shares for counts.
+    const preferred = concept.unit ?? "USD";
+    const units = entry.units[preferred] ?? entry.units.USD ?? Object.values(entry.units)[0];
+    if (!units) continue;
+    for (const fact of units) {
+      if (typeof fact.val !== "number" || !fact.end) continue;
+      out.push({ ...fact, _tag: tag });
+    }
+  }
+  return out;
+}
+
+/**
+ * Reduce a set of candidate period-end dates to one per fiscal period.
+ *
+ * Fiscal year ends drift by a few days for filers on a 52/53-week calendar, and
+ * the same period end shows up in many filings, so we greedily keep the most
+ * recent date and reject anything closer than `minGapDays` to a date already kept.
+ */
+function clusterPeriodEnds(dates: string[], minGapDays: number): string[] {
+  const unique = Array.from(new Set(dates)).sort((a, b) => toTime(b) - toTime(a));
+  const kept: string[] = [];
+  for (const date of unique) {
+    if (kept.every((k) => daysBetween(k, date) >= minGapDays)) kept.push(date);
+  }
+  return kept.sort((a, b) => toTime(a) - toTime(b));
+}
+
+function calendarYearOf(end: string): number {
+  return new Date(toTime(end)).getUTCFullYear();
+}
+
+/**
+ * Map each accession number to the latest period end it reports.
+ *
+ * A filing's `fy`/`fp` fields describe the filing itself, and every comparative
+ * period inside it carries those same values — Rivian's first 10-K stamps
+ * fy=2021 on its 2019 and 2020 columns too. The period a filing is *about* is
+ * the latest one it contains, so this identifies which fact in each accession
+ * may legitimately donate its fiscal-year designation.
+ */
+function primaryEndByAccession(facts: Array<RawFact>): Map<string, string> {
+  const primary = new Map<string, string>();
+  for (const fact of facts) {
+    if (!fact.accn) continue;
+    const current = primary.get(fact.accn);
+    if (!current || toTime(fact.end) > toTime(current)) primary.set(fact.accn, fact.end);
+  }
+  return primary;
+}
+
+/**
+ * Determine the fiscal year label a company uses for a period.
+ *
+ * Companies with year-ends near the calendar boundary disagree about naming:
+ * NVIDIA calls the year ending January 2024 "fiscal 2024", while Target calls
+ * the year ending February 2024 "fiscal 2023". No date-based rule captures both,
+ * so we adopt the filer's own designation — but only from the filing that period
+ * is the subject of, never from a later filing carrying it as a comparative.
+ */
+function fiscalYearLabel(
+  candidates: Array<RawFact>,
+  end: string,
+  primaryEnds: Map<string, string>,
+): number {
+  const primary = candidates
+    .filter(
+      (f) =>
+        daysBetween(f.end, end) <= 20 &&
+        f.fp === "FY" &&
+        f.form?.startsWith("10-K") &&
+        f.fy !== undefined &&
+        f.accn !== undefined &&
+        // Only the filing whose own reporting period this is.
+        daysBetween(primaryEnds.get(f.accn) ?? "", f.end) <= 20,
+    )
+    .sort((a, b) => (a.filed ?? "").localeCompare(b.filed ?? ""))[0];
+  return primary?.fy ?? calendarYearOf(end);
+}
+
+/** Read the filer's own quarter designation, falling back to position in the year. */
+function quarterLabel(
+  candidates: Array<RawFact>,
+  end: string,
+  primaryEnds: Map<string, string>,
+): { fy: number; fp: string } | null {
+  const primary = candidates
+    .filter(
+      (f) =>
+        daysBetween(f.end, end) <= 20 &&
+        f.form?.startsWith("10-Q") &&
+        f.fp?.startsWith("Q") &&
+        f.fy !== undefined &&
+        f.accn !== undefined &&
+        daysBetween(primaryEnds.get(f.accn) ?? "", f.end) <= 20,
+    )
+    .sort((a, b) => (a.filed ?? "").localeCompare(b.filed ?? ""))[0];
+  if (!primary) return null;
+  return { fy: primary.fy!, fp: primary.fp! };
+}
+
+/**
+ * Build the list of annual periods a company reports.
+ *
+ * Period ends are discovered from the facts themselves rather than from the
+ * `fy`/`fp` fields, which describe the *filing* a fact appeared in rather than
+ * the period it covers — a FY2024 10-K carries FY2022 and FY2023 comparatives
+ * all stamped fy=2024. Reading the actual start/end dates means a handful of
+ * filings yields a full decade of history.
+ */
+function driverFacts(companyFacts: CompanyFacts, keys: LineItemKey[]) {
+  const out: Array<RawFact & { _tag: string; _kind: "duration" | "instant" }> = [];
+  for (const key of keys) {
+    const concept = CONCEPTS.find((c) => c.key === key);
+    if (!concept) continue;
+    for (const fact of gatherFacts(companyFacts, concept)) {
+      out.push({ ...fact, _kind: concept.kind });
+    }
+  }
+  return out;
+}
+
+function discoverAnnualPeriods(companyFacts: CompanyFacts, limit: number): Period[] {
+  const all = driverFacts(companyFacts, ["revenue", "netIncome", "operatingCashFlow", "totalAssets"]);
+  const candidates: string[] = [];
+
+  for (const fact of all) {
+    if (fact._kind === "instant") {
+      if (fact.form?.startsWith("10-K")) candidates.push(fact.end);
+      continue;
+    }
+    const dur = durationDays(fact);
+    if (dur !== null && dur >= 340 && dur <= 380) candidates.push(fact.end);
+  }
+
+  const ends = clusterPeriodEnds(candidates, 180).slice(-limit);
+  const primaryEnds = primaryEndByAccession(all);
+
+  // Two periods must never carry the same label; if a filer's designation would
+  // collide, fall back to the calendar year for the duplicate.
+  const used = new Set<number>();
+  return ends.map((end) => {
+    let fy = fiscalYearLabel(all, end, primaryEnds);
+    if (used.has(fy)) fy = calendarYearOf(end);
+    while (used.has(fy)) fy += 1;
+    used.add(fy);
+    return { key: String(fy), fiscalYear: fy, fiscalPeriod: "FY", end };
+  });
+}
+
+/**
+ * Quarterly periods, including Q4.
+ *
+ * Q1–Q3 come from 10-Q filings. There is no fourth 10-Q, so the fourth quarter
+ * is added from each fiscal year end and its figures are backed out of the
+ * annual totals later.
+ */
+function discoverQuarterlyPeriods(
+  companyFacts: CompanyFacts,
+  annual: Period[],
+  limit: number,
+): Period[] {
+  const all = driverFacts(companyFacts, ["revenue", "netIncome"]);
+  const candidates: string[] = [];
+
+  for (const fact of all) {
+    const dur = durationDays(fact);
+    if (dur !== null && dur >= 80 && dur <= 100) candidates.push(fact.end);
+  }
+
+  const primaryEnds = primaryEndByAccession(all);
+  const interim = clusterPeriodEnds(candidates, 45).map((end) => {
+    const label = quarterLabel(all, end, primaryEnds);
+    if (label) {
+      return { key: `${label.fy}-${label.fp}`, fiscalYear: label.fy, fiscalPeriod: label.fp, end };
+    }
+    // No usable 10-Q designation: place the quarter by which fiscal year's
+    // window it falls in, so it still groups with the right annual period.
+    const owner = annual.find(
+      (p) => toTime(end) <= toTime(p.end) && toTime(end) > toTime(p.end) - 370 * DAY_MS,
+    );
+    const fy = owner?.fiscalYear ?? calendarYearOf(end);
+    const position = owner
+      ? Math.min(4, Math.max(1, Math.round((toTime(end) - (toTime(owner.end) - 365 * DAY_MS)) / (91 * DAY_MS))))
+      : 4;
+    return { key: `${fy}-Q${position}`, fiscalYear: fy, fiscalPeriod: `Q${position}`, end };
+  });
+
+  const yearEnds: Period[] = annual.map((p) => ({
+    key: `${p.fiscalYear}-Q4`,
+    fiscalYear: p.fiscalYear,
+    fiscalPeriod: "Q4",
+    end: p.end,
+  }));
+
+  const merged = [...interim, ...yearEnds]
+    .filter((p, i, arr) => arr.findIndex((o) => o.key === p.key) === i)
+    .sort((a, b) => toTime(a.end) - toTime(b.end));
+
+  return merged.slice(-limit);
+}
+
+/**
+ * Choose the fact to represent a period.
+ *
+ * We take the *earliest-filed* match, which is the figure as originally reported
+ * rather than any later restatement — the platform shows as-reported numbers, and
+ * the accession number is carried through so any figure can be traced to a filing.
+ */
+function pickAsReported<T extends RawFact>(matches: T[]): T | null {
+  if (!matches.length) return null;
+  return matches.reduce((best, f) =>
+    !best.filed || (f.filed && f.filed < best.filed) ? f : best,
+  );
+}
+
+function alignDuration(
+  facts: Array<RawFact & { _tag: string }>,
+  period: Period,
+  { minDays, maxDays, tolerance }: { minDays: number; maxDays: number; tolerance: number },
+) {
+  const matches = facts.filter((f) => {
+    const dur = durationDays(f);
+    if (dur === null || dur < minDays || dur > maxDays) return false;
+    return daysBetween(f.end, period.end) <= tolerance;
+  });
+  return pickAsReported(matches);
+}
+
+function alignInstant(
+  facts: Array<RawFact & { _tag: string }>,
+  period: Period,
+  tolerance: number,
+) {
+  const matches = facts.filter((f) => !f.start && daysBetween(f.end, period.end) <= tolerance);
+  // Balance-sheet instants also appear as the *prior year* comparative in the
+  // next filing; earliest-filed still gives the original report of that date.
+  return pickAsReported(matches.length ? matches : facts.filter((f) => daysBetween(f.end, period.end) <= tolerance));
+}
+
+/**
+ * Recover a discrete quarter from year-to-date cash flow figures.
+ *
+ * Filers report cash flow cumulatively from the fiscal year start in each 10-Q,
+ * so Q2's filed figure is really H1. Subtracting the previous quarter's YTD value
+ * gives the standalone quarter; Q4 comes from the annual total minus Q3 YTD.
+ */
+function alignCumulative(
+  facts: Array<RawFact & { _tag: string }>,
+  period: Period,
+  quarterlyPeriods: Period[],
+): { fact: RawFact & { _tag: string }; value: number; derived: boolean } | null {
+  const ytdAt = (target: Period) => {
+    const matches = facts.filter((f) => {
+      const dur = durationDays(f);
+      if (dur === null) return false;
+      return daysBetween(f.end, target.end) <= 20 && dur >= 60;
+    });
+    if (!matches.length) return null;
+    // The longest span ending on this date is the year-to-date figure.
+    return matches.reduce((longest, f) =>
+      (durationDays(f) ?? 0) > (durationDays(longest) ?? 0) ? f : longest,
+    );
+  };
+
+  // A discrete ~90-day fact, if the filer happened to provide one.
+  const discrete = alignDuration(facts, period, { minDays: 80, maxDays: 100, tolerance: 20 });
+  if (discrete) return { fact: discrete, value: discrete.val, derived: false };
+
+  const current = ytdAt(period);
+  if (!current) return null;
+
+  const index = quarterlyPeriods.findIndex((p) => p.key === period.key);
+  const previous = index > 0 ? quarterlyPeriods[index - 1] : null;
+  // Q1 is already standalone: its YTD span is the quarter itself.
+  if (!previous || previous.fiscalYear !== period.fiscalYear) {
+    return { fact: current, value: current.val, derived: false };
+  }
+
+  const prior = ytdAt(previous);
+  if (!prior) return null;
+  return { fact: current, value: current.val - prior.val, derived: true };
+}
+
+export interface NormalizeResult {
+  annual: Period[];
+  quarterly: Period[];
+  facts: FactTable;
+}
+
+export function normalizeCompanyFacts(
+  companyFacts: CompanyFacts,
+  { annualLimit = 12, quarterlyLimit = 20 } = {},
+): NormalizeResult {
+  const annual = discoverAnnualPeriods(companyFacts, annualLimit);
+  const quarterly = discoverQuarterlyPeriods(companyFacts, annual, quarterlyLimit);
+  const facts: FactTable = {};
+
+  for (const concept of CONCEPTS) {
+    const raw = gatherFacts(companyFacts, concept);
+    if (!raw.length) continue;
+
+    const series: Record<string, { value: number; tag: string; form?: string; filed?: string; accession?: string; derived?: boolean }> = {};
+
+    for (const period of annual) {
+      const match =
+        concept.kind === "instant"
+          ? alignInstant(raw, period, 20)
+          : alignDuration(raw, period, { minDays: 340, maxDays: 380, tolerance: 20 });
+      if (!match) continue;
+      series[period.key] = {
+        value: concept.negate ? -match.val : match.val,
+        tag: match._tag,
+        form: match.form,
+        filed: match.filed,
+        accession: match.accn,
+      };
+    }
+
+    for (const period of quarterly) {
+      const key = `Q:${period.key}`;
+      if (concept.kind === "instant") {
+        const match = alignInstant(raw, period, 20);
+        if (match) {
+          series[key] = {
+            value: concept.negate ? -match.val : match.val,
+            tag: match._tag,
+            form: match.form,
+            filed: match.filed,
+            accession: match.accn,
+          };
+        }
+        continue;
+      }
+
+      if (concept.cumulative) {
+        const result = alignCumulative(raw, period, quarterly);
+        if (result) {
+          series[key] = {
+            value: concept.negate ? -result.value : result.value,
+            tag: result.fact._tag,
+            form: result.fact.form,
+            filed: result.fact.filed,
+            accession: result.fact.accn,
+            derived: result.derived,
+          };
+        }
+        continue;
+      }
+
+      const match = alignDuration(raw, period, { minDays: 80, maxDays: 100, tolerance: 20 });
+      if (match) {
+        series[key] = {
+          value: concept.negate ? -match.val : match.val,
+          tag: match._tag,
+          form: match.form,
+          filed: match.filed,
+          accession: match.accn,
+        };
+      }
+    }
+
+    if (Object.keys(series).length) facts[concept.key] = series;
+  }
+
+  deriveFourthQuarters(facts, annual, quarterly);
+  fillDerivedLineItems(facts, [...annual.map((p) => p.key), ...quarterly.map((p) => `Q:${p.key}`)]);
+  return { annual, quarterly, facts };
+}
+
+/**
+ * Back out Q4 for income-statement lines, which filers never report directly
+ * because there is no fourth 10-Q: Q4 = full year − (Q1 + Q2 + Q3). Cash flow
+ * lines already resolve through the year-to-date differencing path, and balance
+ * sheet instants come straight from the year-end snapshot.
+ */
+function deriveFourthQuarters(facts: FactTable, annual: Period[], quarterly: Period[]) {
+  for (const concept of CONCEPTS) {
+    if (concept.kind !== "duration" || concept.cumulative) continue;
+    // Per-share and share-count figures don't sum across quarters.
+    if (concept.unit === "USD/shares" || concept.unit === "shares") continue;
+
+    const series = facts[concept.key];
+    if (!series) continue;
+
+    for (const year of annual) {
+      const q4Key = `Q:${year.fiscalYear}-Q4`;
+      if (series[q4Key] !== undefined) continue;
+
+      const fullYear = series[year.key];
+      if (fullYear === undefined) continue;
+
+      const interim = quarterly.filter(
+        (p) => p.fiscalYear === year.fiscalYear && p.fiscalPeriod !== "Q4",
+      );
+      if (interim.length !== 3) continue;
+
+      const values = interim.map((p) => series[`Q:${p.key}`]?.value);
+      if (values.some((v) => v === undefined)) continue;
+
+      series[q4Key] = {
+        value: fullYear.value - (values as number[]).reduce((a, b) => a + b, 0),
+        tag: `${fullYear.tag} (FY − Q1..Q3)`,
+        form: fullYear.form,
+        filed: fullYear.filed,
+        accession: fullYear.accession,
+        derived: true,
+      };
+    }
+  }
+}
+
+/**
+ * Fill subtotals that some filers omit from XBRL because their statement layout
+ * implies them — most commonly gross profit, which many companies never tag.
+ * Anything computed here is flagged `derived` so the UI can mark it.
+ *
+ * A subtotal is only ever computed when the filer tags it in *no* period. Filers
+ * whose own subtotal follows a different definition would otherwise produce a
+ * series that silently switches basis partway through: Costco tags gross profit
+ * as net sales minus merchandise costs, excluding membership fees, so filling its
+ * untagged years with revenue minus cost of revenue would put a $3B step in the
+ * middle of the line. A gap is honest; a mixed-basis series is not.
+ */
+function fillDerivedLineItems(facts: FactTable, periodKeys: string[]) {
+  const get = (key: LineItemKey, period: string) => facts[key]?.[period]?.value;
+  const reportedByFiler = (key: LineItemKey) =>
+    Object.values(facts[key] ?? {}).some((v) => !v.derived);
+
+  const set = (key: LineItemKey, period: string, value: number, from: string) => {
+    if (reportedByFiler(key)) return;
+    if (!facts[key]) facts[key] = {};
+    if (facts[key]![period]) return;
+    facts[key]![period] = { value, tag: from, derived: true };
+  };
+
+  for (const period of periodKeys) {
+    const revenue = get("revenue", period);
+    const cost = get("costOfRevenue", period);
+    if (revenue !== undefined && cost !== undefined) {
+      set("grossProfit", period, revenue - cost, "revenue − costOfRevenue");
+    }
+
+    const gross = get("grossProfit", period);
+    const opex = get("operatingExpenses", period);
+    if (gross !== undefined && opex !== undefined && get("operatingIncome", period) === undefined) {
+      set("operatingIncome", period, gross - opex, "grossProfit − operatingExpenses");
+    }
+
+    const pretax = get("pretaxIncome", period);
+    const tax = get("incomeTaxExpense", period);
+    if (pretax !== undefined && tax !== undefined) {
+      set("netIncome", period, pretax - tax, "pretaxIncome − incomeTaxExpense");
+    }
+
+    const assets = get("totalAssets", period);
+    const equity = get("totalEquity", period);
+    if (assets !== undefined && equity !== undefined) {
+      set("totalLiabilities", period, assets - equity, "totalAssets − totalEquity");
+    }
+  }
+}
