@@ -100,9 +100,9 @@ function collectMissing(anchor: DcfAnchor, assumptions: DcfAssumptions): Missing
   if (!requireFinite(anchor.baseRevenue) || anchor.baseRevenue <= 0) {
     missing.push({
       field: "baseRevenue",
-      label: "Base-year revenue",
+      label: "Revenue unavailable",
       reason:
-        "The forecast grows from the last reported fiscal year's revenue. Without it there is nothing to project.",
+        "The platform could not reliably identify a complete annual revenue fact for the forecast base year. The forecast grows from the last reported fiscal year, so without it there is nothing to project.",
       lineItem: "revenue",
     });
   }
@@ -110,9 +110,9 @@ function collectMissing(anchor: DcfAnchor, assumptions: DcfAssumptions): Missing
   if (!requireFinite(anchor.dilutedShares) || anchor.dilutedShares <= 0) {
     missing.push({
       field: "dilutedShares",
-      label: "Diluted shares outstanding",
+      label: "Shares unavailable",
       reason:
-        "Equity value is divided by diluted shares to reach a per-share value. Some filers, including several dual-class issuers, never tag a diluted count.",
+        "The platform could not determine a sufficiently reliable share count for per-share valuation. It checked the cover-page count, period-end shares outstanding, and both weighted-average denominators. Enterprise and equity value are still shown below.",
       lineItem: "sharesDiluted",
     });
   }
@@ -122,7 +122,7 @@ function collectMissing(anchor: DcfAnchor, assumptions: DcfAssumptions): Missing
       field: "netDebt",
       label: "Net debt",
       reason:
-        "Bridging enterprise value to equity value requires debt and cash from the latest balance sheet.",
+        "Net debt unavailable: bridging enterprise value to equity value requires debt and cash from the latest reported balance sheet, and neither could be resolved.",
       lineItem: "longTermDebt",
     });
   }

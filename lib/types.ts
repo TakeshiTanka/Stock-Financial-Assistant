@@ -57,6 +57,7 @@ export type LineItemKey =
   | "temporaryEquity"
   | "retainedEarnings"
   | "sharesOutstanding"
+  | "coverPageShares"
   // Cash flow
   | "operatingCashFlow"
   | "capex"

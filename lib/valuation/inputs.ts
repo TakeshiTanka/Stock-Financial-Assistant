@@ -9,6 +9,7 @@
 import type { CompanyData } from "@/lib/company-data";
 import type { Financials, LineItemKey } from "@/lib/types";
 import { classifyCompany } from "./classification";
+import { resolveValuationShares } from "./shares";
 import { impliedCostOfDebt, type WaccInputs } from "./wacc";
 import type { DcfAnchor, HistoricalYear, YearAssumptions } from "./types";
 
@@ -120,6 +121,11 @@ export function buildAnchor(data: CompanyData): DcfAnchor {
   // from, and mixing a stub period into the base would distort growth.
   const classification = classifyCompany(financials.profile);
 
+  const shares = resolveValuationShares(financials, {
+    latestQuarterKey: financials.quarterly.at(-1)?.key ?? null,
+    latestAnnualKey: latest?.key ?? null,
+  });
+
   return {
     ticker: financials.profile.ticker,
     companyName: financials.profile.name,
@@ -133,12 +139,12 @@ export function buildAnchor(data: CompanyData): DcfAnchor {
     balanceSheetForm: balanceSheet?.form ?? null,
     priceDate: prices?.asOf ?? null,
     minorityInterest: balanceSheet?.minorityInterest ?? null,
-    // Weighted-average diluted shares from the income statement is the measure
-    // EPS is struck on and the one filers report most consistently. It is a
-    // period average, so it lags a recent buyback or issuance — documented
-    // rather than silently swapped for the balance-sheet instant.
-    dilutedShares: get("sharesDiluted"),
-    dilutedSharesBasis: get("sharesDiluted") !== null ? "weightedAverageDiluted" : null,
+    // Resolved through a documented hierarchy rather than one fixed concept, so
+    // a filer that reports no us-gaap diluted count can still be valued from its
+    // cover-page share count, with the measure used stated on screen.
+    dilutedShares: shares.value,
+    dilutedSharesBasis: shares.basis,
+    sharesResolution: shares,
     currentSharesOutstanding: balanceSheet?.sharesOutstanding ?? null,
     currentPrice: prices?.latest ?? null,
     classification,

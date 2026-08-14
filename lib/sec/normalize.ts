@@ -1,5 +1,6 @@
 import type { FactTable, LineItemKey, Period } from "@/lib/types";
 import { CONCEPTS, type ConceptDef } from "./concepts";
+import { classifyFact, fiscalCalendar } from "./period";
 
 /** One raw XBRL fact as returned by SEC's companyfacts endpoint. */
 export interface RawFact {
@@ -220,23 +221,43 @@ function discoverAnnualPeriods(companyFacts: CompanyFacts, limit: number): Perio
       if (fact.form?.startsWith("10-K")) candidates.push(fact.end);
       continue;
     }
-    const dur = durationDays(fact);
-    if (dur !== null && dur >= 340 && dur <= 380) candidates.push(fact.end);
+    // Duration alone cannot identify a fiscal year. Amazon reports
+    // trailing-twelve-month operating cash flow inside its 10-Qs, and those
+    // 364-day facts end on quarter dates roughly 183 days from the real year
+    // end — just outside the clustering gap, so both survived and the annual
+    // series alternated between real years and rolling windows. Only a
+    // twelve-month span on an annual filing establishes a fiscal year.
+    if (classifyFact(fact).periodType === "annual") candidates.push(fact.end);
   }
 
   const ends = clusterPeriodEnds(candidates, 180).slice(-limit);
   const primaryEnds = primaryEndByAccession(all);
 
-  // Two periods must never carry the same label; if a filer's designation would
-  // collide, fall back to the calendar year for the duplicate.
-  const used = new Set<number>();
-  return ends.map((end) => {
-    let fy = fiscalYearLabel(all, end, primaryEnds);
-    if (used.has(fy)) fy = calendarYearOf(end);
-    while (used.has(fy)) fy += 1;
-    used.add(fy);
-    return { key: String(fy), fiscalYear: fy, fiscalPeriod: "FY", end };
-  });
+  // A label collision used to be resolved by incrementing until free, which
+  // silently invented future fiscal years: five spurious periods drifted
+  // Amazon's 2025 year end to "FY2030" and a rolling window to "FY2031". A
+  // collision now means two periods claim the same year, which is a defect in
+  // period discovery rather than something to paper over, so the later end date
+  // keeps the label and the earlier is dropped.
+  const used = new Map<number, string>();
+  const periods: Period[] = [];
+
+  for (const end of ends) {
+    const fy = fiscalYearLabel(all, end, primaryEnds);
+    const existing = used.get(fy);
+    if (existing !== undefined) {
+      // Keep whichever end date is later; an earlier duplicate is a
+      // misidentified period, not an additional fiscal year.
+      const keepNew = toTime(end) > toTime(existing);
+      if (!keepNew) continue;
+      const index = periods.findIndex((p) => p.fiscalYear === fy);
+      if (index >= 0) periods.splice(index, 1);
+    }
+    used.set(fy, end);
+    periods.push({ key: String(fy), fiscalYear: fy, fiscalPeriod: "FY", end });
+  }
+
+  return periods.sort((a, b) => toTime(a.end) - toTime(b.end));
 }
 
 /**
@@ -308,12 +329,27 @@ function pickAsReported<T extends RawFact>(matches: T[]): T | null {
 function alignDuration(
   facts: Array<RawFact & { _tag: string }>,
   period: Period,
-  { minDays, maxDays, tolerance }: { minDays: number; maxDays: number; tolerance: number },
+  {
+    minDays,
+    maxDays,
+    tolerance,
+    require,
+  }: {
+    minDays: number;
+    maxDays: number;
+    tolerance: number;
+    /** Only accept facts the classifier assigns one of these period types. */
+    require?: Array<ReturnType<typeof classifyFact>["periodType"]>;
+  },
 ) {
   const matches = facts.filter((f) => {
     const dur = durationDays(f);
     if (dur === null || dur < minDays || dur > maxDays) return false;
-    return daysBetween(f.end, period.end) <= tolerance;
+    if (daysBetween(f.end, period.end) > tolerance) return false;
+    // A rolling twelve-month window ending on the fiscal year end is not the
+    // fiscal year; without this an interim TTM fact could outrank the 10-K.
+    if (require && !require.includes(classifyFact(f).periodType)) return false;
+    return true;
   });
   return pickAsReported(matches);
 }
@@ -340,15 +376,19 @@ function alignCumulative(
   facts: Array<RawFact & { _tag: string }>,
   period: Period,
   quarterlyPeriods: Period[],
+  fiscalYearStartFor: (end: string) => string | null,
 ): { fact: RawFact & { _tag: string }; value: number; derived: boolean } | null {
   const ytdAt = (target: Period) => {
+    // Only genuine year-to-date spans qualify. Taking the longest span ending
+    // on the date would pick a trailing-twelve-month fact where a filer reports
+    // one, and differencing two rolling windows produces a figure that
+    // corresponds to no reporting period at all.
     const matches = facts.filter((f) => {
-      const dur = durationDays(f);
-      if (dur === null) return false;
-      return daysBetween(f.end, target.end) <= 20 && dur >= 60;
+      if (daysBetween(f.end, target.end) > 20) return false;
+      const type = classifyFact(f, { fiscalYearStartFor }).periodType;
+      return type === "ytd" || type === "quarter";
     });
     if (!matches.length) return null;
-    // The longest span ending on this date is the year-to-date figure.
     return matches.reduce((longest, f) =>
       (durationDays(f) ?? 0) > (durationDays(longest) ?? 0) ? f : longest,
     );
@@ -384,6 +424,9 @@ export function normalizeCompanyFacts(
   { annualLimit = 12, quarterlyLimit = 20 } = {},
 ): NormalizeResult {
   const annual = discoverAnnualPeriods(companyFacts, annualLimit);
+  // The fiscal calendar is derived from confirmed annual ends and tells a
+  // year-to-date span from a rolling one of the same length.
+  const fiscalYearStartFor = fiscalCalendar(annual.map((p) => p.end));
   const quarterly = discoverQuarterlyPeriods(companyFacts, annual, quarterlyLimit);
   const facts: FactTable = {};
 
@@ -397,7 +440,7 @@ export function normalizeCompanyFacts(
       const match = firstByPriority(groups, (raw) =>
         concept.kind === "instant"
           ? alignInstant(raw, period, 20)
-          : alignDuration(raw, period, { minDays: 340, maxDays: 380, tolerance: 20 }),
+          : alignDuration(raw, period, { minDays: 340, maxDays: 380, tolerance: 20, require: ["annual"] }),
       );
       if (!match) continue;
       series[period.key] = {
@@ -430,7 +473,7 @@ export function normalizeCompanyFacts(
       }
 
       if (concept.cumulative) {
-        const result = firstByPriority(groups, (raw) => alignCumulative(raw, period, quarterly));
+        const result = firstByPriority(groups, (raw) => alignCumulative(raw, period, quarterly, fiscalYearStartFor));
         if (result) {
           series[key] = {
             value: concept.negate ? -result.value : result.value,

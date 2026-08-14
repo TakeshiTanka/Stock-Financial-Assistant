@@ -347,6 +347,21 @@ export const CONCEPTS: ConceptDef[] = [
     unit: "shares",
     tags: ["CommonStockSharesOutstanding", "CommonStockSharesIssued"],
   },
+  {
+    // The cover-page share count every filer must state under Regulation S-K,
+    // in the dei taxonomy rather than us-gaap. It is the most current count
+    // available — dated at the filing, not the period end — and exists for
+    // issuers whose us-gaap share concepts are absent, including several
+    // dual-class filers. Kept separate from `sharesOutstanding` because it is
+    // a different measurement date, not an alias.
+    key: "coverPageShares",
+    label: "Shares Outstanding (cover page)",
+    statement: "balance",
+    kind: "instant",
+    taxonomy: "dei",
+    unit: "shares",
+    tags: ["EntityCommonStockSharesOutstanding"],
+  },
 
   // ------------------------------------------------------------- Cash flow
   {

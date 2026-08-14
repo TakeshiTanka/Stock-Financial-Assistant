@@ -18,6 +18,7 @@
 import type { LineItemKey } from "@/lib/types";
 import type { CompanyClassification } from "./classification";
 import type { ProvenanceEntry } from "@/lib/provenance";
+import type { ResolvedShares, ShareBasis } from "./shares";
 import type { TerminalDiagnostic, TerminalMethod } from "./terminal";
 
 /** Per-year forecast drivers. One of these per forecast year. */
@@ -94,7 +95,9 @@ export interface DcfAnchor {
    */
   dilutedShares: number | null;
   /** Which share measure `dilutedShares` represents, for disclosure. */
-  dilutedSharesBasis: "weightedAverageDiluted" | null;
+  dilutedSharesBasis: ShareBasis | null;
+  /** Full resolution record: measure chosen, why, and any caveat. */
+  sharesResolution: ResolvedShares;
   /** Period-end shares outstanding, shown alongside for comparison. */
   currentSharesOutstanding: number | null;
   /** Latest market price per share, or null when price data is unavailable. */

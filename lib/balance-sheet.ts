@@ -40,10 +40,49 @@ export interface BalanceSheetSnapshot {
 /** Items that must be present for a period to qualify as a usable snapshot. */
 const REQUIRED: LineItemKey[] = ["totalEquity"];
 
-function readAt(financials: Financials, period: Period, prefix: string): BalanceSheetSnapshot | null {
+/**
+ * Whether a period carries enough of the capital structure to bridge enterprise
+ * value to equity value.
+ *
+ * Interim filings tag far fewer concepts than annual ones: Caterpillar and
+ * Target both report debt in their 10-K and omit it from the 10-Q. Accepting
+ * the newest filing regardless left those companies with no debt at all and
+ * blocked their valuation, so a snapshot must actually contain the bridge to
+ * qualify — otherwise the search falls through to the last annual filing, which
+ * is older but complete.
+ *
+ * A company that genuinely carries no debt is distinguished from one whose
+ * filing simply omits the tag: if the balance sheet is otherwise complete
+ * (assets and liabilities both reported), an absent debt line is evidence of no
+ * debt rather than of missing data.
+ */
+function carriesCapitalStructure(
+  get: (key: LineItemKey) => number | null,
+  filerReportsDebt: boolean,
+): boolean {
+  const hasCash = get("cashAndEquivalents") !== null || get("shortTermInvestments") !== null;
+  if (!hasCash) return false;
+
+  const hasDebt = get("shortTermDebt") !== null || get("longTermDebt") !== null;
+  if (hasDebt) return true;
+
+  // Absent debt means no debt only for a filer that reports none annually.
+  // Caterpillar and Target both tag debt in the 10-K and omit it from the 10-Q
+  // while still reporting total assets and liabilities, so completeness of the
+  // balance sheet is not evidence either way — the annual filings are.
+  return !filerReportsDebt;
+}
+
+function readAt(
+  financials: Financials,
+  period: Period,
+  prefix: string,
+  filerReportsDebt: boolean,
+): BalanceSheetSnapshot | null {
   const get = (key: LineItemKey) => financials.facts[key]?.[`${prefix}${period.key}`]?.value ?? null;
 
   if (REQUIRED.some((key) => get(key) === null)) return null;
+  if (!carriesCapitalStructure(get, filerReportsDebt)) return null;
 
   const cash = get("cashAndEquivalents");
   const shortTermInvestments = get("shortTermInvestments");
@@ -84,12 +123,20 @@ function readAt(financials: Financials, period: Period, prefix: string): Balance
  * practice means the filer has no usable balance sheet at all.
  */
 export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot | null {
+  // Whether this filer carries debt at all, judged from its annual filings,
+  // which tag far more completely than interim ones.
+  const filerReportsDebt = financials.annual.slice(-3).some(
+    (p) =>
+      financials.facts.shortTermDebt?.[p.key] !== undefined ||
+      financials.facts.longTermDebt?.[p.key] !== undefined,
+  );
+
   for (const period of [...financials.quarterly].reverse()) {
-    const snapshot = readAt(financials, period, "Q:");
+    const snapshot = readAt(financials, period, "Q:", filerReportsDebt);
     if (snapshot) return snapshot;
   }
   for (const period of [...financials.annual].reverse()) {
-    const snapshot = readAt(financials, period, "");
+    const snapshot = readAt(financials, period, "", filerReportsDebt);
     if (snapshot) return snapshot;
   }
   return null;
