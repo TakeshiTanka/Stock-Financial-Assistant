@@ -95,6 +95,7 @@ export async function getPriceHistory(ticker: string): Promise<PriceHistory | nu
     ticker: symbol,
     points,
     latest,
+    asOf: points.at(-1)?.date ?? null,
     change1y: latest !== null && yearAgo ? latest / yearAgo - 1 : null,
     source: SOURCE,
     fetchedAt: new Date().toISOString(),
@@ -117,12 +118,26 @@ export function deriveValuation(input: {
   sharesOutstanding: number | null;
   totalDebt: number | null;
   cash: number | null;
+  /** Book value of noncontrolling interests, added per the standard EV bridge. */
+  minorityInterest?: number | null;
 }): { marketCap: number | null; enterpriseValue: number | null } {
-  const { price, sharesOutstanding, totalDebt, cash } = input;
+  const { price, sharesOutstanding, totalDebt, cash, minorityInterest = null } = input;
   if (price === null || sharesOutstanding === null || sharesOutstanding <= 0) {
     return { marketCap: null, enterpriseValue: null };
   }
+
   const marketCap = price * sharesOutstanding;
-  const enterpriseValue = marketCap + (totalDebt ?? 0) - (cash ?? 0);
+
+  // Debt and cash are required, not optional. Defaulting an unknown to zero
+  // produced an enterprise value indistinguishable from a debt-free company's,
+  // with nothing on screen to say the figure was built on a guess.
+  if (totalDebt === null || cash === null) {
+    return { marketCap, enterpriseValue: null };
+  }
+
+  // Noncontrolling interests are added because enterprise value covers the whole
+  // consolidated entity while market capitalization only covers the parent's
+  // share. Omitting it understated NextEra by $11.9B and Prologis by $4.6B.
+  const enterpriseValue = marketCap + totalDebt - cash + (minorityInterest ?? 0);
   return { marketCap, enterpriseValue };
 }

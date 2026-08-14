@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { cache } from "react";
+import { latestBalanceSheet, type BalanceSheetSnapshot } from "@/lib/balance-sheet";
 import { getPriceHistory, deriveValuation } from "@/lib/prices";
 import {
   NoFinancialDataError,
@@ -16,6 +17,8 @@ export interface CompanyData {
   enterpriseValue: number | null;
   /** Period key of the most recent annual report. */
   latestAnnual: string | null;
+  /** The single reporting date every capital-structure figure was read from. */
+  balanceSheet: BalanceSheetSnapshot | null;
 }
 
 /**
@@ -32,30 +35,25 @@ export const loadCompany = cache(async (ticker: string): Promise<CompanyData> =>
   ]);
 
   const latestAnnual = financials.annual.at(-1)?.key ?? null;
-  const fact = (key: keyof Financials["facts"], period: string | null) =>
-    period ? financials.facts[key]?.[period]?.value ?? null : null;
 
-  // Shares outstanding is reported on the balance sheet only at period end, so
-  // prefer the most recent quarterly snapshot when one exists.
-  const latestQuarter = financials.quarterly.at(-1)?.key ?? null;
+  // Every capital-structure input comes from one reporting date. Reading shares
+  // from the latest 10-Q while taking debt and cash from the last 10-K mixed
+  // figures up to three quarters apart into a single enterprise value.
+  const balanceSheet = latestBalanceSheet(financials);
+
   const shares =
-    (latestQuarter ? fact("sharesOutstanding", `Q:${latestQuarter}`) : null) ??
-    fact("sharesOutstanding", latestAnnual) ??
-    fact("sharesDiluted", latestAnnual);
-
-  const debt =
-    (fact("shortTermDebt", latestAnnual) ?? 0) + (fact("longTermDebt", latestAnnual) ?? 0);
-  const cash =
-    (fact("cashAndEquivalents", latestAnnual) ?? 0) + (fact("shortTermInvestments", latestAnnual) ?? 0);
+    balanceSheet?.sharesOutstanding ??
+    (latestAnnual ? financials.facts.sharesDiluted?.[latestAnnual]?.value ?? null : null);
 
   const { marketCap, enterpriseValue } = deriveValuation({
     price: prices?.latest ?? null,
     sharesOutstanding: shares,
-    totalDebt: debt || null,
-    cash: cash || null,
+    totalDebt: balanceSheet?.totalDebt ?? null,
+    cash: balanceSheet?.cashAndInvestments ?? null,
+    minorityInterest: balanceSheet?.minorityInterest ?? null,
   });
 
-  return { financials, prices, marketCap, enterpriseValue, latestAnnual };
+  return { financials, prices, marketCap, enterpriseValue, latestAnnual, balanceSheet };
 });
 
 /**

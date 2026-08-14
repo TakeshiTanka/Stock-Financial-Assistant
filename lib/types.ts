@@ -114,6 +114,8 @@ export interface PriceHistory {
   ticker: string;
   points: PricePoint[];
   latest: number | null;
+  /** Observation date of `latest`, ISO. Lets staleness against filings be shown. */
+  asOf: string | null;
   /** Percent change over the trailing window, as a fraction. */
   change1y: number | null;
   source: string;

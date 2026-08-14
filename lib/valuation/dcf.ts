@@ -10,6 +10,9 @@
  * absolute USD, and outflows are entered positive and subtracted here.
  */
 
+import { applicabilityLabel } from "./classification";
+import { fromValue, type ProvenanceEntry } from "./provenance";
+import { MIN_WACC_SPREAD, computeTerminalValue, diagnoseTerminalReliance } from "./terminal";
 import type {
   DcfAnchor,
   DcfAssumptions,
@@ -20,14 +23,68 @@ import type {
   MissingInput,
 } from "./types";
 
-/**
- * Terminal value dominates most DCFs, but above this share the model is really
- * a statement about the perpetuity rather than about the forecast.
- */
-const TERMINAL_SHARE_CAUTION = 0.85;
+const usd = (n: number | null) =>
+  n === null ? "—" : `$${(n / 1e9).toFixed(2)}B`;
+const pct = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(2)}%`);
 
-/** A WACC this close to terminal growth makes the perpetuity explode. */
-const MIN_WACC_SPREAD = 0.005;
+/** Audit trail for the figures this model was built on. */
+function buildProvenance(anchor: DcfAnchor, assumptions: DcfAssumptions): ProvenanceEntry[] {
+  const period = anchor.baseFiscalYear ? `FY${anchor.baseFiscalYear}` : undefined;
+  return [
+    fromValue("Base revenue", anchor.baseRevenue, "reported", {
+      formatted: usd(anchor.baseRevenue),
+      period,
+      asOf: anchor.basePeriodEnd ?? undefined,
+    }),
+    fromValue("Total debt", anchor.totalDebt, "reported", {
+      formatted: usd(anchor.totalDebt),
+      asOf: anchor.balanceSheetDate ?? undefined,
+      period: anchor.balanceSheetForm ?? undefined,
+    }),
+    fromValue("Cash & investments", anchor.cashAndInvestments, "reported", {
+      formatted: usd(anchor.cashAndInvestments),
+      asOf: anchor.balanceSheetDate ?? undefined,
+      period: anchor.balanceSheetForm ?? undefined,
+    }),
+    fromValue("Net debt", anchor.netDebt, "calculated", {
+      formatted: usd(anchor.netDebt),
+      derivation: "Total debt − cash and short-term investments",
+      asOf: anchor.balanceSheetDate ?? undefined,
+    }),
+    fromValue("Noncontrolling interests", anchor.minorityInterest, "reported", {
+      formatted: usd(anchor.minorityInterest),
+      asOf: anchor.balanceSheetDate ?? undefined,
+    }),
+    fromValue("Diluted shares", anchor.dilutedShares, "reported", {
+      formatted: anchor.dilutedShares === null ? "—" : `${(anchor.dilutedShares / 1e9).toFixed(3)}B`,
+      unit: "shares",
+      derivation: "Weighted-average diluted shares from the income statement",
+      period,
+    }),
+    fromValue("Stock price", anchor.currentPrice, "marketData", {
+      formatted: anchor.currentPrice === null ? "—" : `$${anchor.currentPrice.toFixed(2)}`,
+      unit: "perShare",
+      asOf: anchor.priceDate ?? undefined,
+    }),
+    fromValue("WACC", assumptions.wacc, assumptions.waccMode === "custom" ? "userEntered" : "calculated", {
+      formatted: pct(assumptions.wacc),
+      unit: "percent",
+      derivation:
+        assumptions.waccMode === "custom"
+          ? "Entered directly"
+          : "CAPM cost of equity and after-tax cost of debt, weighted by capital structure",
+    }),
+    assumptions.terminalMethod === "perpetuityGrowth"
+      ? fromValue("Terminal growth", assumptions.terminalGrowth, "userEntered", {
+          formatted: pct(assumptions.terminalGrowth),
+          unit: "percent",
+        })
+      : fromValue("Exit multiple", assumptions.exitMultiple, "userEntered", {
+          formatted: `${assumptions.exitMultiple.toFixed(1)}×`,
+          unit: "ratio",
+        }),
+  ];
+}
 
 function requireFinite(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -88,8 +145,10 @@ function collectMissing(anchor: DcfAnchor, assumptions: DcfAssumptions): Missing
 
   // The Gordon Growth denominator is (WACC − g). At or below zero the terminal
   // value is negative or infinite, which is not a valuation — it is a broken
-  // assumption, and silently clamping it would hide that from the user.
+  // assumption, and silently clamping it would hide that from the user. Only
+  // applies to the perpetuity method; an exit multiple has no such constraint.
   if (
+    assumptions.terminalMethod === "perpetuityGrowth" &&
     requireFinite(assumptions.wacc) &&
     requireFinite(assumptions.terminalGrowth) &&
     assumptions.wacc - assumptions.terminalGrowth < MIN_WACC_SPREAD
@@ -101,6 +160,17 @@ function collectMissing(anchor: DcfAnchor, assumptions: DcfAssumptions): Missing
         `The terminal value divides by (WACC − terminal growth), which must be positive. ` +
         `WACC is ${(assumptions.wacc * 100).toFixed(1)}% and terminal growth is ` +
         `${(assumptions.terminalGrowth * 100).toFixed(1)}%. Raise the discount rate or lower terminal growth.`,
+    });
+  }
+
+  if (
+    assumptions.terminalMethod === "exitMultiple" &&
+    (!requireFinite(assumptions.exitMultiple) || assumptions.exitMultiple <= 0)
+  ) {
+    missing.push({
+      field: "exitMultiple",
+      label: "Exit EV/EBITDA multiple",
+      reason: "The exit-multiple method needs a positive EV/EBITDA multiple to apply to terminal-year EBITDA.",
     });
   }
 
@@ -122,36 +192,47 @@ function collectWarnings(
 ): DcfWarning[] {
   const warnings: DcfWarning[] = [];
 
-  if (anchor.isFinancialSector) {
+  const { classification } = anchor;
+  if (classification.dcfApplicability !== "appropriate") {
     warnings.push({
-      code: "financial-sector",
-      severity: "severe",
+      code: "company-type",
+      severity: classification.dcfApplicability === "generallyInappropriate" ? "severe" : "caution",
       message:
-        `${anchor.sicDescription ?? "This company"} operates in a financial sector, where debt is raw ` +
-        `material rather than financing. An unlevered DCF is the wrong tool here — a dividend discount ` +
-        `or excess-returns model is the standard alternative.`,
+        `${classification.label} — standard DCF applicability: ${applicabilityLabel(classification.dcfApplicability)}. ` +
+        `${classification.rationale}` +
+        (classification.preferredMethods.length
+          ? ` More common approaches: ${classification.preferredMethods.join(", ")}.`
+          : ""),
     });
   }
 
-  if (result.terminalValueShare > TERMINAL_SHARE_CAUTION) {
+  if (result.terminalDiagnostic.band !== "normal") {
     warnings.push({
-      code: "terminal-heavy",
-      severity: "caution",
-      message:
-        `${(result.terminalValueShare * 100).toFixed(0)}% of enterprise value comes from the terminal ` +
-        `value, so the result is driven mostly by the perpetuity assumption rather than the forecast.`,
+      code: "terminal-reliance",
+      severity: result.terminalDiagnostic.band === "high" ? "caution" : "info",
+      message: `Terminal value is ${(result.terminalValueShare * 100).toFixed(0)}% of enterprise value. ${result.terminalDiagnostic.message}`,
     });
   }
 
   const finalUfcf = result.forecast.at(-1)?.ufcf;
-  if (finalUfcf !== undefined && finalUfcf <= 0) {
+  if (result.terminalMethod === "perpetuityGrowth" && finalUfcf !== undefined && finalUfcf <= 0) {
     warnings.push({
       code: "negative-terminal-ufcf",
       severity: "severe",
       message:
         "Final-year unlevered free cash flow is negative, so the terminal value it capitalizes is also " +
         "negative. Growing a negative cash flow in perpetuity is not meaningful — extend the forecast " +
-        "until cash flow turns positive.",
+        "until cash flow turns positive, or switch to an exit multiple.",
+    });
+  }
+
+  if (result.terminalMethod === "exitMultiple" && (result.forecast.at(-1)?.ebitda ?? 0) <= 0) {
+    warnings.push({
+      code: "negative-terminal-ebitda",
+      severity: "severe",
+      message:
+        "Terminal-year EBITDA is negative, so applying a positive exit multiple produces a negative " +
+        "terminal value. The multiple has no meaning against a negative base.",
     });
   }
 
@@ -160,9 +241,28 @@ function collectWarnings(
       code: "negative-ebit",
       severity: "caution",
       message:
-        "One or more forecast years have negative EBIT. No tax benefit is credited on losses and no " +
-        "loss carryforward is modeled, so taxes are held at zero in those years.",
+        "One or more forecast years have negative EBIT. Taxes are held at zero in those years: losses " +
+        "generate no cash tax, and net operating loss carryforwards are not currently modeled, so a " +
+        "company with accumulated NOLs will show more tax than it is likely to pay.",
     });
+  }
+
+  // The bridge is priced against today's market but built from the last filed
+  // balance sheet. Beyond roughly a quarter the gap is worth stating outright.
+  if (anchor.balanceSheetDate && anchor.priceDate) {
+    const days = Math.round(
+      (Date.parse(`${anchor.priceDate}T00:00:00Z`) - Date.parse(`${anchor.balanceSheetDate}T00:00:00Z`)) /
+        86_400_000,
+    );
+    if (days > 100) {
+      warnings.push({
+        code: "stale-balance-sheet",
+        severity: "info",
+        message:
+          `Net debt reflects the ${anchor.balanceSheetForm ?? "latest"} balance sheet dated ` +
+          `${anchor.balanceSheetDate}, ${days} days before the price date. Cash and debt balances may have moved since.`,
+      });
+    }
   }
 
   if (result.equityValue < 0) {
@@ -217,6 +317,9 @@ function projectYear(
   const taxes = ebit > 0 ? ebit * year.taxRate : 0;
   const nopat = ebit - taxes;
   const da = revenue * year.daPctRevenue;
+  // EBITDA is EBIT before the non-cash depreciation charge, used by the
+  // exit-multiple terminal method.
+  const ebitda = ebit + da;
   const capex = revenue * year.capexPctRevenue;
   // Working capital scales with the *change* in revenue, so a contraction
   // releases cash rather than continuing to absorb it.
@@ -236,6 +339,7 @@ function projectYear(
     effectiveTaxRate: ebit > 0 ? year.taxRate : 0,
     nopat,
     da,
+    ebitda,
     capex,
     changeInNwc,
     ufcf,
@@ -257,18 +361,21 @@ export function runDcf(anchor: DcfAnchor, assumptions: DcfAssumptions): DcfOutco
     return {
       ok: false,
       missing,
-      warnings: anchor.isFinancialSector
-        ? [
-            {
-              code: "financial-sector",
-              severity: "severe",
-              message:
-                `${anchor.sicDescription ?? "This company"} operates in a financial sector, where an ` +
-                `unlevered DCF is the wrong tool. Missing operating income and capital expenditure ` +
-                `tags are a symptom of that, not a data defect.`,
-            },
-          ]
-        : [],
+      warnings:
+        anchor.classification.dcfApplicability !== "appropriate"
+          ? [
+              {
+                code: "company-type",
+                severity:
+                  anchor.classification.dcfApplicability === "generallyInappropriate"
+                    ? "severe"
+                    : "caution",
+                message:
+                  `${anchor.classification.label} — ${anchor.classification.rationale} ` +
+                  `Missing operating income and capital expenditure tags are a symptom of that, not a data defect.`,
+              },
+            ]
+          : [],
     };
   }
 
@@ -290,9 +397,37 @@ export function runDcf(anchor: DcfAnchor, assumptions: DcfAssumptions): DcfOutco
   const pvOfForecast = forecast.reduce((total, year) => total + year.pvUfcf, 0);
 
   const finalYear = forecast[forecast.length - 1];
-  const terminalValue =
-    (finalYear.ufcf * (1 + assumptions.terminalGrowth)) /
-    (assumptions.wacc - assumptions.terminalGrowth);
+
+  const terminal = computeTerminalValue(
+    assumptions.terminalMethod === "exitMultiple"
+      ? {
+          method: "exitMultiple",
+          finalEbitda: finalYear.ebitda,
+          exitMultiple: assumptions.exitMultiple,
+        }
+      : {
+          method: "perpetuityGrowth",
+          finalUfcf: finalYear.ufcf,
+          wacc: assumptions.wacc,
+          terminalGrowth: assumptions.terminalGrowth,
+        },
+  );
+
+  if (!terminal.ok) {
+    return {
+      ok: false,
+      warnings: [],
+      missing: [
+        {
+          field: "terminalValue",
+          label: "Terminal value",
+          reason: terminal.failure.message,
+        },
+      ],
+    };
+  }
+
+  const terminalValue = terminal.terminalValue;
   const pvOfTerminalValue = terminalValue * finalYear.discountFactor;
 
   const enterpriseValue = pvOfForecast + pvOfTerminalValue;
@@ -315,7 +450,11 @@ export function runDcf(anchor: DcfAnchor, assumptions: DcfAssumptions): DcfOutco
     pvOfForecast,
     terminalValue,
     pvOfTerminalValue,
+    terminalMethod: assumptions.terminalMethod,
+    terminalBasis: terminal.basis,
     terminalValueShare,
+    terminalDiagnostic: diagnoseTerminalReliance(terminalValueShare),
+    provenance: buildProvenance(anchor, assumptions),
     enterpriseValue,
     netDebt,
     minorityInterest,

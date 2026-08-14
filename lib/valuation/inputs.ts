@@ -8,6 +8,8 @@
 
 import type { CompanyData } from "@/lib/company-data";
 import type { Financials, LineItemKey } from "@/lib/types";
+import { classifyCompany } from "./classification";
+import { impliedCostOfDebt, type WaccInputs } from "./wacc";
 import type { DcfAnchor, HistoricalYear, YearAssumptions } from "./types";
 
 /** Number of forecast years the model projects. */
@@ -15,18 +17,6 @@ export const FORECAST_YEARS = 5;
 
 /** How many historical years feed the default assumptions. */
 const LOOKBACK_YEARS = 3;
-
-/**
- * SIC ranges covering banks, insurers, brokers and other financials, where an
- * unlevered DCF is conceptually wrong: borrowing is an input to operations
- * rather than a financing choice, so "enterprise value" has no clean meaning.
- */
-function isFinancialSic(sic: string | undefined): boolean {
-  if (!sic) return false;
-  const code = Number(sic);
-  if (!Number.isFinite(code)) return false;
-  return code >= 6000 && code <= 6799;
-}
 
 function factValue(fin: Financials, key: LineItemKey, period: string): number | null {
   return fin.facts[key]?.[period]?.value ?? null;
@@ -117,29 +107,18 @@ export function buildHistory(fin: Financials, years = 5): HistoricalYear[] {
  * share is struck on, and it is the count filers report most consistently.
  */
 export function buildAnchor(data: CompanyData): DcfAnchor {
-  const { financials, prices } = data;
+  const { financials, prices, balanceSheet } = data;
   const latest = financials.annual.at(-1) ?? null;
   const period = latest?.key ?? null;
 
   const get = (key: LineItemKey) => (period ? factValue(financials, key, period) : null);
 
-  const shortTermDebt = get("shortTermDebt");
-  const longTermDebt = get("longTermDebt");
-  const cash = get("cashAndEquivalents");
-  const shortTermInvestments = get("shortTermInvestments");
-
-  // Debt and cash are each treated as absent only when neither component is
-  // present; a company with long-term debt and no short-term line genuinely has
-  // zero short-term debt, which is different from having no data at all.
-  const totalDebt =
-    shortTermDebt === null && longTermDebt === null ? null : (shortTermDebt ?? 0) + (longTermDebt ?? 0);
-  const cashAndInvestments =
-    cash === null && shortTermInvestments === null ? null : (cash ?? 0) + (shortTermInvestments ?? 0);
-
-  const netDebt =
-    totalDebt === null && cashAndInvestments === null
-      ? null
-      : (totalDebt ?? 0) - (cashAndInvestments ?? 0);
+  // The equity bridge reads from the most recent reported balance sheet — the
+  // latest 10-Q where one exists — rather than the last fiscal year end, so net
+  // debt is as close to the market price date as filings allow. The income
+  // statement base stays annual: a fiscal year is the right unit to forecast
+  // from, and mixing a stub period into the base would distort growth.
+  const classification = classifyCompany(financials.profile);
 
   return {
     ticker: financials.profile.ticker,
@@ -147,13 +126,23 @@ export function buildAnchor(data: CompanyData): DcfAnchor {
     baseRevenue: get("revenue"),
     baseFiscalYear: latest?.fiscalYear ?? null,
     basePeriodEnd: latest?.end ?? null,
-    netDebt,
-    totalDebt,
-    cashAndInvestments,
-    minorityInterest: get("minorityInterest"),
-    dilutedShares: get("sharesDiluted") ?? get("sharesOutstanding"),
+    netDebt: balanceSheet?.netDebt ?? null,
+    totalDebt: balanceSheet?.totalDebt ?? null,
+    cashAndInvestments: balanceSheet?.cashAndInvestments ?? null,
+    balanceSheetDate: balanceSheet?.asOf ?? null,
+    balanceSheetForm: balanceSheet?.form ?? null,
+    priceDate: prices?.asOf ?? null,
+    minorityInterest: balanceSheet?.minorityInterest ?? null,
+    // Weighted-average diluted shares from the income statement is the measure
+    // EPS is struck on and the one filers report most consistently. It is a
+    // period average, so it lags a recent buyback or issuance — documented
+    // rather than silently swapped for the balance-sheet instant.
+    dilutedShares: get("sharesDiluted"),
+    dilutedSharesBasis: get("sharesDiluted") !== null ? "weightedAverageDiluted" : null,
+    currentSharesOutstanding: balanceSheet?.sharesOutstanding ?? null,
     currentPrice: prices?.latest ?? null,
-    isFinancialSector: isFinancialSic(financials.profile.sic),
+    classification,
+    isFinancialSector: classification.dcfApplicability !== "appropriate",
     sicDescription: financials.profile.sicDescription ?? null,
   };
 }
@@ -246,14 +235,102 @@ export function deriveDefaults(history: HistoricalYear[]): DerivedDefaults {
 }
 
 /**
- * Default discount rate.
+ * Fallback discount rate used only when the calculated WACC cannot be built.
  *
- * A real WACC needs a levered beta, an equity risk premium and a cost of debt —
- * none of which is available without a paid data source. 9% is a mid-range
- * large-cap figure used as an explicit placeholder, and it is the first thing
- * the UI invites the user to change.
+ * Explicitly labelled in the UI as a stand-in rather than a computed figure, so
+ * it is never mistaken for the CAPM result.
  */
 export const DEFAULT_WACC = 0.09;
+
+/**
+ * Assemble WACC inputs from filings, market data and user judgement.
+ *
+ * Only two inputs are genuinely sourceable today: capital-structure weights from
+ * the balance sheet and market data, and the cost of debt implied by interest
+ * expense over average debt. Beta and the equity risk premium require a returns
+ * regression against an index and a market-wide premium estimate, neither of
+ * which the platform retrieves — so they arrive as user judgement, or as
+ * `missing` when the user has not supplied them. Nothing is silently defaulted.
+ */
+export function buildWaccInputs(
+  data: CompanyData,
+  overrides: { riskFreeRate?: number | null; equityRiskPremium?: number | null; beta?: number | null } = {},
+): WaccInputs {
+  const { financials, balanceSheet, marketCap } = data;
+  const annual = financials.annual;
+  const latest = annual.at(-1);
+  const previous = annual.at(-2);
+
+  const get = (key: LineItemKey, period: string | undefined) =>
+    period ? factValue(financials, key, period) : null;
+
+  const interestExpense = get("interestExpense", latest?.key);
+  const closingDebt = balanceSheet?.totalDebt ?? null;
+  const openingDebt =
+    previous === undefined
+      ? null
+      : (get("shortTermDebt", previous.key) ?? 0) + (get("longTermDebt", previous.key) ?? 0) || null;
+
+  const costOfDebt = impliedCostOfDebt(interestExpense, openingDebt, closingDebt);
+
+  const pretax = get("pretaxIncome", latest?.key);
+  const tax = get("incomeTaxExpense", latest?.key);
+  const effectiveTaxRate =
+    pretax !== null && pretax > 0 && tax !== null ? clamp(tax / pretax, 0, 0.4) : null;
+
+  return {
+    riskFreeRate: {
+      value: overrides.riskFreeRate ?? null,
+      source: overrides.riskFreeRate != null ? "userEntered" : "missing",
+      note:
+        overrides.riskFreeRate != null
+          ? "Supplied by user"
+          : "No Treasury yield feed is wired in — enter the current 10-year yield",
+    },
+    equityRiskPremium: {
+      value: overrides.equityRiskPremium ?? null,
+      source: overrides.equityRiskPremium != null ? "userEntered" : "missing",
+      note:
+        overrides.equityRiskPremium != null
+          ? "Supplied by user"
+          : "No free source for a current market ERP — a common range is 4.5% to 5.5%",
+    },
+    leveredBeta: {
+      value: overrides.beta ?? null,
+      source: overrides.beta != null ? "userEntered" : "missing",
+      note:
+        overrides.beta != null
+          ? "Supplied by user"
+          : "Requires a returns regression against an index; index history is not retrieved",
+    },
+    equityValue: {
+      value: marketCap,
+      source: marketCap !== null ? "marketData" : "missing",
+      note: "Share price × shares outstanding from the latest balance sheet",
+    },
+    debtValue: {
+      value: closingDebt,
+      source: closingDebt !== null ? "reported" : "missing",
+      note: balanceSheet ? `Total debt per the ${balanceSheet.form} dated ${balanceSheet.asOf}` : "No balance sheet available",
+    },
+    preTaxCostOfDebt: {
+      value: costOfDebt,
+      source: costOfDebt !== null ? "calculated" : "missing",
+      note:
+        costOfDebt !== null
+          ? "Interest expense ÷ average total debt over the fiscal year"
+          : "Interest expense or debt balances unavailable, or the implied rate was outside a plausible range",
+    },
+    taxRate: {
+      value: effectiveTaxRate,
+      source: effectiveTaxRate !== null ? "calculated" : "missing",
+      note:
+        effectiveTaxRate !== null
+          ? "Effective rate: income tax expense ÷ pretax income"
+          : "Effective rate unusable, typically because pretax income was negative",
+    },
+  };
+}
 
 /** Roughly long-run nominal GDP growth; a perpetuity above it implies eventually consuming the economy. */
 export const DEFAULT_TERMINAL_GROWTH = 0.025;

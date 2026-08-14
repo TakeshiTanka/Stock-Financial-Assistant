@@ -16,6 +16,9 @@
  */
 
 import type { LineItemKey } from "@/lib/types";
+import type { CompanyClassification } from "./classification";
+import type { ProvenanceEntry } from "./provenance";
+import type { TerminalDiagnostic, TerminalMethod } from "./terminal";
 
 /** Per-year forecast drivers. One of these per forecast year. */
 export interface YearAssumptions {
@@ -43,8 +46,17 @@ export interface DcfAssumptions {
   years: YearAssumptions[];
   /** Weighted average cost of capital. Decimal. Must exceed terminalGrowth. */
   wacc: number;
+  /**
+   * Which WACC drives this scenario. `calculated` follows the CAPM build-up and
+   * moves with it; `custom` pins the value in `wacc` regardless.
+   */
+  waccMode: "calculated" | "custom";
   /** Perpetual growth rate beyond the forecast horizon. Decimal. */
   terminalGrowth: number;
+  /** Which terminal methodology to apply. */
+  terminalMethod: TerminalMethod;
+  /** EV/EBITDA multiple applied to terminal-year EBITDA when using exit multiple. */
+  exitMultiple: number;
 }
 
 /**
@@ -68,13 +80,28 @@ export interface DcfAnchor {
   /** Components kept for display so the bridge can be audited. */
   totalDebt: number | null;
   cashAndInvestments: number | null;
+  /** Reporting date of the balance sheet the bridge was read from, ISO. */
+  balanceSheetDate: string | null;
+  /** Form that balance sheet came from, e.g. "10-Q". */
+  balanceSheetForm: string | null;
+  /** Date of the market price, ISO, so staleness against the balance sheet is visible. */
+  priceDate: string | null;
   /** Book value of noncontrolling interests, subtracted from equity value. */
   minorityInterest: number | null;
-  /** Diluted weighted-average shares from the latest income statement. */
+  /**
+   * Share count used for the per-share result. Weighted-average diluted from the
+   * income statement — the measure EPS is struck on.
+   */
   dilutedShares: number | null;
+  /** Which share measure `dilutedShares` represents, for disclosure. */
+  dilutedSharesBasis: "weightedAverageDiluted" | null;
+  /** Period-end shares outstanding, shown alongside for comparison. */
+  currentSharesOutstanding: number | null;
   /** Latest market price per share, or null when price data is unavailable. */
   currentPrice: number | null;
-  /** True when the filer's sector makes an unlevered DCF conceptually unsound. */
+  /** Company type and how far an unlevered DCF can be trusted for it. */
+  classification: CompanyClassification;
+  /** True when the classification is anything other than `appropriate`. */
   isFinancialSector: boolean;
   sicDescription: string | null;
 }
@@ -112,6 +139,8 @@ export interface ForecastYear {
   effectiveTaxRate: number;
   nopat: number;
   da: number;
+  /** EBIT + D&A. Needed for the exit-multiple terminal method. */
+  ebitda: number;
   capex: number;
   changeInNwc: number;
   ufcf: number;
@@ -141,8 +170,15 @@ export interface DcfResult {
   pvOfForecast: number;
   terminalValue: number;
   pvOfTerminalValue: number;
+  /** Which method produced the terminal value, and its formula in words. */
+  terminalMethod: TerminalMethod;
+  terminalBasis: string;
   /** Share of enterprise value coming from the terminal value. 0–1. */
   terminalValueShare: number;
+  /** Banded reading of that share. Heuristic, not a verdict on the valuation. */
+  terminalDiagnostic: TerminalDiagnostic;
+  /** Audit trail for the inputs behind this result. */
+  provenance: ProvenanceEntry[];
   enterpriseValue: number;
   netDebt: number;
   minorityInterest: number;

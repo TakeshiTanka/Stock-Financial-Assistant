@@ -124,8 +124,15 @@ export const METRICS: MetricDef[] = [
     label: "Return on Equity",
     group: "Returns",
     format: "percent",
-    description: "Net income ÷ shareholders' equity",
-    compute: ({ get }) => div(get("netIncome"), get("totalEquity")),
+    description: "Net income ÷ shareholders' equity. Not meaningful when equity is negative.",
+    // A negative denominator flips the sign: a company losing money on negative
+    // equity would show a positive return. The ratio has no interpretation here,
+    // so it is withheld rather than rendered.
+    compute: ({ get }) => {
+      const equity = get("totalEquity");
+      if (equity === null || equity <= 0) return null;
+      return div(get("netIncome"), equity);
+    },
   },
   {
     key: "roa",
@@ -143,12 +150,26 @@ export const METRICS: MetricDef[] = [
     description: "After-tax operating profit ÷ (total debt + equity)",
     compute: ({ get }) => {
       const operating = get("operatingIncome");
-      if (operating === null) return null;
+      const equity = get("totalEquity");
+      if (operating === null || equity === null || equity <= 0) return null;
+
       const taxRate = div(get("incomeTaxExpense"), get("pretaxIncome"));
       // Fall back to the 21% federal statutory rate when the effective rate is
       // unusable (loss years produce meaningless or negative rates).
       const rate = taxRate !== null && taxRate >= 0 && taxRate < 0.6 ? taxRate : 0.21;
-      const invested = sum(get("shortTermDebt"), get("longTermDebt"), get("totalEquity"));
+
+      const shortTermDebt = get("shortTermDebt");
+      const longTermDebt = get("longTermDebt");
+
+      // Summing only the components that happen to be present silently shrinks
+      // invested capital and inflates the return — Snowflake reported neither
+      // debt tag, leaving equity alone as the denominator. Absent debt is only
+      // read as zero debt when the balance sheet is otherwise complete, which is
+      // evidence the filer has no debt line rather than an untagged one.
+      const balanceSheetComplete = get("totalAssets") !== null && get("totalLiabilities") !== null;
+      if (shortTermDebt === null && longTermDebt === null && !balanceSheetComplete) return null;
+
+      const invested = (shortTermDebt ?? 0) + (longTermDebt ?? 0) + equity;
       return div(operating * (1 - rate), invested);
     },
   },
@@ -319,10 +340,44 @@ export function computeMetricSeries(
   });
 }
 
-/** Compound annual growth rate between the first and last non-null value. */
-export function cagr(values: Array<number | null>, years: number): number | null {
-  const first = values.find((v) => v !== null && v > 0);
-  const last = [...values].reverse().find((v) => v !== null && v > 0);
-  if (first === undefined || last === undefined || years <= 0) return null;
-  return Math.pow(last! / first!, 1 / years) - 1;
+export interface CagrResult {
+  /** Compound annual growth rate as a decimal, or null when not computable. */
+  value: number | null;
+  /** Number of years actually spanned, so the label can say "7y" rather than "10y". */
+  years: number;
+}
+
+/**
+ * Compound annual growth rate between the first and last usable observations.
+ *
+ * The span is derived from the positions of those observations rather than from
+ * the length of the array. Taking the caller's period count instead produced
+ * materially wrong figures whenever a series began with gaps or zeros: NextEra
+ * reported 5.90% against an actual 7.65%, and Rivian 114.70% against 214.59%,
+ * because both series start with periods carrying no usable revenue while the
+ * caller still passed the full window length as the exponent.
+ *
+ * Only positive values are usable — a compound rate from a zero or negative
+ * base is undefined, not merely large.
+ */
+export function cagr(values: Array<number | null>): CagrResult {
+  const usable = values.map((v) => (v !== null && Number.isFinite(v) && v > 0 ? v : null));
+  const firstIndex = usable.findIndex((v) => v !== null);
+  if (firstIndex === -1) return { value: null, years: 0 };
+
+  let lastIndex = -1;
+  for (let i = usable.length - 1; i >= 0; i--) {
+    if (usable[i] !== null) {
+      lastIndex = i;
+      break;
+    }
+  }
+
+  const years = lastIndex - firstIndex;
+  if (years <= 0) return { value: null, years: 0 };
+
+  return {
+    value: Math.pow(usable[lastIndex]! / usable[firstIndex]!, 1 / years) - 1,
+    years,
+  };
 }

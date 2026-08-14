@@ -22,7 +22,8 @@ interface ScenarioShift {
   operatingMargin: number;
   wacc: number;
   terminalGrowth: number;
-  /** Multiplier on the annual decay of excess growth toward the terminal rate. */
+  /** Points added to the default exit EV/EBITDA multiple. */
+  exitMultiple: number;
   label: string;
   description: string;
 }
@@ -33,6 +34,7 @@ const SHIFTS: Record<ScenarioId, ScenarioShift> = {
     operatingMargin: -0.02,
     wacc: 0.01,
     terminalGrowth: -0.005,
+    exitMultiple: -2,
     label: "Bear",
     description: "Growth and margins compress; capital costs more.",
   },
@@ -41,6 +43,7 @@ const SHIFTS: Record<ScenarioId, ScenarioShift> = {
     operatingMargin: 0,
     wacc: 0,
     terminalGrowth: 0,
+    exitMultiple: 0,
     label: "Base",
     description: "Three-year historical medians carried forward.",
   },
@@ -49,6 +52,7 @@ const SHIFTS: Record<ScenarioId, ScenarioShift> = {
     operatingMargin: 0.02,
     wacc: -0.01,
     terminalGrowth: 0.005,
+    exitMultiple: 2,
     label: "Bull",
     description: "Growth and margins hold up; capital costs less.",
   },
@@ -85,6 +89,7 @@ export function buildScenario(
   id: ScenarioId,
   baseDrivers: YearAssumptions,
   years = FORECAST_YEARS,
+  options: ScenarioOptions = {},
 ): Scenario {
   const shift = SHIFTS[id];
   const terminalGrowth = DEFAULT_TERMINAL_GROWTH + shift.terminalGrowth;
@@ -97,11 +102,23 @@ export function buildScenario(
 
   const assumptions: DcfAssumptions = {
     years: expandYears(drivers, terminalGrowth, years),
-    wacc: DEFAULT_WACC + shift.wacc,
+    wacc: (options.baseWacc ?? DEFAULT_WACC) + shift.wacc,
+    waccMode: options.waccMode ?? "custom",
     terminalGrowth,
+    terminalMethod: "perpetuityGrowth",
+    // A market-average EV/EBITDA, shifted by scenario. Only used when the user
+    // switches the terminal method; never applied silently.
+    exitMultiple: 10 + shift.exitMultiple,
   };
 
   return { id, label: shift.label, description: shift.description, assumptions };
+}
+
+export interface ScenarioOptions {
+  /** Base WACC before the per-scenario shift. Defaults to the placeholder rate. */
+  baseWacc?: number;
+  /** Whether that WACC came from the CAPM build-up or is a stand-in. */
+  waccMode?: "calculated" | "custom";
 }
 
 export const SCENARIO_ORDER: ScenarioId[] = ["bear", "base", "bull"];
@@ -110,10 +127,11 @@ export const SCENARIO_ORDER: ScenarioId[] = ["bear", "base", "bull"];
 export function buildScenarios(
   baseDrivers: YearAssumptions,
   years = FORECAST_YEARS,
+  options: ScenarioOptions = {},
 ): Record<ScenarioId, Scenario> {
   return {
-    bear: buildScenario("bear", baseDrivers, years),
-    base: buildScenario("base", baseDrivers, years),
-    bull: buildScenario("bull", baseDrivers, years),
+    bear: buildScenario("bear", baseDrivers, years, options),
+    base: buildScenario("base", baseDrivers, years, options),
+    bull: buildScenario("bull", baseDrivers, years, options),
   };
 }

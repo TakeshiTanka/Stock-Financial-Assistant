@@ -37,7 +37,9 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
     };
   });
 
-  const revenueCagr = cagr(revenueSeries, Math.max(recent.length - 1, 1));
+  // The span comes back from the calculation rather than being assumed from the
+  // window length, so the label matches the years actually measured.
+  const revenueCagr = cagr(revenueSeries);
 
   const headline = [
     { label: "Revenue (FY)", value: formatCurrency(fact("revenue")) },
@@ -48,8 +50,8 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
     { label: "Enterprise Value", value: formatCurrency(enterpriseValue) },
     { label: "Net Debt", value: formatMetric(metricValue("netDebt"), "currency") },
     {
-      label: `Revenue CAGR (${recent.length - 1}y)`,
-      value: revenueCagr === null ? "—" : formatPercent(revenueCagr),
+      label: revenueCagr.value === null ? "Revenue CAGR" : `Revenue CAGR (${revenueCagr.years}y)`,
+      value: revenueCagr.value === null ? "—" : formatPercent(revenueCagr.value),
     },
   ];
 

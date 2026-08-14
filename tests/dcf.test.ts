@@ -8,13 +8,24 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { classifyCompany } from "../lib/valuation/classification";
 import { impliedPriceFor, runDcf } from "../lib/valuation/dcf";
+import { computeTerminalValue, diagnoseTerminalReliance } from "../lib/valuation/terminal";
+import { computeWacc, impliedCostOfDebt, type WaccInputs } from "../lib/valuation/wacc";
 import { clamp, deriveDefaults, median } from "../lib/valuation/inputs";
 import { buildScenarios, expandYears } from "../lib/valuation/scenarios";
 import { buildSensitivityGrid } from "../lib/valuation/sensitivity";
 import type { DcfAnchor, DcfAssumptions, HistoricalYear, YearAssumptions } from "../lib/valuation/types";
 
 /* ------------------------------------------------------------------ helpers */
+
+const OPERATING_CLASSIFICATION = classifyCompany({
+  cik: "0000000000",
+  ticker: "TEST",
+  name: "Test Corp",
+  sic: "3571",
+  sicDescription: "Electronic Computers",
+});
 
 const anchor = (overrides: Partial<DcfAnchor> = {}): DcfAnchor => ({
   ticker: "TEST",
@@ -25,9 +36,15 @@ const anchor = (overrides: Partial<DcfAnchor> = {}): DcfAnchor => ({
   netDebt: 200_000_000,
   totalDebt: 500_000_000,
   cashAndInvestments: 300_000_000,
+  balanceSheetDate: "2025-12-31",
+  balanceSheetForm: "10-K",
+  priceDate: "2026-01-15",
   minorityInterest: 0,
   dilutedShares: 100_000_000,
+  dilutedSharesBasis: "weightedAverageDiluted",
+  currentSharesOutstanding: 100_000_000,
   currentPrice: 50,
+  classification: OPERATING_CLASSIFICATION,
   isFinancialSector: false,
   sicDescription: "Test",
   ...overrides,
@@ -46,7 +63,10 @@ const flatYear = (overrides: Partial<YearAssumptions> = {}): YearAssumptions => 
 const assumptions = (overrides: Partial<DcfAssumptions> = {}): DcfAssumptions => ({
   years: Array.from({ length: 5 }, () => flatYear()),
   wacc: 0.1,
+  waccMode: "custom",
   terminalGrowth: 0.02,
+  terminalMethod: "perpetuityGrowth",
+  exitMultiple: 10,
   ...overrides,
 });
 
@@ -193,20 +213,27 @@ describe("terminal value guards", () => {
     assert.equal(outcome.ok, false);
   });
 
-  it("warns when the terminal value dominates", () => {
+  it("bands terminal reliance and surfaces it as a warning", () => {
     // Low near-term cash flow with a high perpetuity pushes the terminal share up.
-    const outcome = runDcf(
-      anchor(),
-      assumptions({
-        years: Array.from({ length: 5 }, () => flatYear({ operatingMargin: 0.03 })),
-        wacc: 0.08,
-        terminalGrowth: 0.045,
-      }),
+    const result = expectOk(
+      runDcf(
+        anchor(),
+        assumptions({
+          years: Array.from({ length: 5 }, () => flatYear({ operatingMargin: 0.03 })),
+          wacc: 0.08,
+          terminalGrowth: 0.045,
+        }),
+      ),
     );
-    const result = expectOk(outcome);
-    if (result.terminalValueShare > 0.85) {
-      assert.ok(result.warnings.some((w) => w.code === "terminal-heavy"));
-    }
+
+    assert.ok(result.terminalValueShare > 0.8, `share was ${result.terminalValueShare}`);
+    assert.equal(result.terminalDiagnostic.band, "high");
+
+    const warning = result.warnings.find((w) => w.code === "terminal-reliance");
+    assert.ok(warning, "expected a terminal reliance warning");
+    // A heavy terminal value is a caution about where value comes from, never a
+    // hard failure — the valuation itself is still returned.
+    assert.notEqual(warning!.severity, "severe");
   });
 });
 
@@ -255,12 +282,258 @@ describe("net cash companies", () => {
   });
 });
 
-describe("sector applicability", () => {
-  it("warns that an unlevered DCF is wrong for financials", () => {
-    const result = expectOk(
-      runDcf(anchor({ isFinancialSector: true, sicDescription: "State Commercial Banks" }), assumptions()),
+describe("company classification", () => {
+  const classify = (sic: string, sicDescription = "") =>
+    classifyCompany({ cik: "0", ticker: "X", name: "X", sic, sicDescription });
+
+  it("separates REITs from banks", () => {
+    const reit = classify("6798", "Real Estate Investment Trusts");
+    const bank = classify("6022", "State Commercial Banks");
+
+    assert.equal(reit.type, "reit");
+    assert.equal(bank.type, "bank");
+    // The old rule lumped both into one financial bucket. A REIT does generate
+    // discountable property cash flow; a bank does not fit the framing at all.
+    assert.equal(reit.dcfApplicability, "caution");
+    assert.equal(bank.dcfApplicability, "generallyInappropriate");
+    assert.ok(reit.preferredMethods.some((m) => /FFO/i.test(m)));
+  });
+
+  it("classifies insurers and broker-dealers distinctly", () => {
+    assert.equal(classify("6331").type, "insurance");
+    assert.equal(classify("6211").type, "brokerDealer");
+  });
+
+  it("treats non-financial SIC codes as operating companies", () => {
+    const operating = classify("3571", "Electronic Computers");
+    assert.equal(operating.type, "operating");
+    assert.equal(operating.dcfApplicability, "appropriate");
+  });
+
+  it("reports unknown rather than guessing when SIC is absent", () => {
+    const unknown = classifyCompany({ cik: "0", ticker: "X", name: "X" });
+    assert.equal(unknown.type, "unknown");
+  });
+
+  it("warns severely for a bank and cautiously for a REIT", () => {
+    const bank = expectOk(
+      runDcf(anchor({ classification: classify("6022", "State Commercial Banks") }), assumptions()),
     );
-    assert.ok(result.warnings.some((w) => w.code === "financial-sector" && w.severity === "severe"));
+    assert.ok(bank.warnings.some((w) => w.code === "company-type" && w.severity === "severe"));
+
+    const reit = expectOk(
+      runDcf(anchor({ classification: classify("6798", "REIT") }), assumptions()),
+    );
+    const warning = reit.warnings.find((w) => w.code === "company-type");
+    assert.ok(warning);
+    assert.equal(warning!.severity, "caution");
+  });
+});
+
+describe("WACC engine", () => {
+  const waccInputs = (overrides: Partial<WaccInputs> = {}): WaccInputs => ({
+    riskFreeRate: { value: 0.04, source: "userEntered", note: "" },
+    equityRiskPremium: { value: 0.05, source: "userEntered", note: "" },
+    leveredBeta: { value: 1.2, source: "userEntered", note: "" },
+    equityValue: { value: 800_000_000, source: "marketData", note: "" },
+    debtValue: { value: 200_000_000, source: "reported", note: "" },
+    preTaxCostOfDebt: { value: 0.05, source: "calculated", note: "" },
+    taxRate: { value: 0.25, source: "calculated", note: "" },
+    ...overrides,
+  });
+
+  it("computes CAPM cost of equity and the weighted blend", () => {
+    const outcome = computeWacc(waccInputs());
+    assert.equal(outcome.ok, true);
+    if (!outcome.ok) throw new Error("unreachable");
+
+    // 4% + 1.2 × 5% = 10%
+    closeTo(outcome.build.costOfEquity, 0.1);
+    // 5% × (1 − 25%) = 3.75%
+    closeTo(outcome.build.afterTaxCostOfDebt, 0.0375);
+    closeTo(outcome.build.equityWeight, 0.8);
+    closeTo(outcome.build.debtWeight, 0.2);
+    // 0.8 × 10% + 0.2 × 3.75% = 8.75%
+    closeTo(outcome.build.calculatedWacc, 0.0875);
+  });
+
+  it("reports each unsourceable input instead of defaulting it", () => {
+    const outcome = computeWacc(
+      waccInputs({
+        leveredBeta: { value: null, source: "missing", note: "" },
+        riskFreeRate: { value: null, source: "missing", note: "" },
+      }),
+    );
+    assert.equal(outcome.ok, false);
+    if (outcome.ok) throw new Error("unreachable");
+    const fields = outcome.missing.map((m) => m.field);
+    assert.ok(fields.includes("leveredBeta"));
+    assert.ok(fields.includes("riskFreeRate"));
+  });
+
+  it("handles a debt-free company by reducing to the cost of equity", () => {
+    const outcome = computeWacc(
+      waccInputs({
+        debtValue: { value: 0, source: "reported", note: "" },
+        preTaxCostOfDebt: { value: null, source: "missing", note: "" },
+      }),
+    );
+    assert.equal(outcome.ok, true);
+    if (!outcome.ok) throw new Error("unreachable");
+    closeTo(outcome.build.calculatedWacc, outcome.build.costOfEquity);
+    assert.equal(outcome.build.debtWeight, 0);
+  });
+
+  it("requires a cost of debt only when debt exists", () => {
+    const outcome = computeWacc(
+      waccInputs({ preTaxCostOfDebt: { value: null, source: "missing", note: "" } }),
+    );
+    assert.equal(outcome.ok, false);
+  });
+
+  it("refuses zero total capital rather than dividing by it", () => {
+    const outcome = computeWacc(
+      waccInputs({
+        equityValue: { value: 0, source: "marketData", note: "" },
+        debtValue: { value: 0, source: "reported", note: "" },
+      }),
+    );
+    assert.equal(outcome.ok, false);
+  });
+
+  it("derives a cost of debt from interest expense and average debt", () => {
+    // 50M interest on average debt of 1,000M = 5%
+    closeTo(impliedCostOfDebt(50_000_000, 900_000_000, 1_100_000_000)!, 0.05);
+  });
+
+  it("rejects implied rates that describe something other than borrowing", () => {
+    // A tiny debt balance against real interest expense yields an absurd rate.
+    assert.equal(impliedCostOfDebt(50_000_000, 1_000, 1_000), null);
+    assert.equal(impliedCostOfDebt(null, 100_000_000, 100_000_000), null);
+    assert.equal(impliedCostOfDebt(50_000_000, null, null), null);
+  });
+});
+
+describe("terminal value methods", () => {
+  it("computes perpetuity growth", () => {
+    const outcome = computeTerminalValue({
+      method: "perpetuityGrowth",
+      finalUfcf: 100,
+      wacc: 0.1,
+      terminalGrowth: 0.02,
+    });
+    assert.equal(outcome.ok, true);
+    if (!outcome.ok) throw new Error("unreachable");
+    // 100 × 1.02 / 0.08 = 1275
+    closeTo(outcome.terminalValue, 1275);
+  });
+
+  it("refuses perpetuity growth at or above WACC", () => {
+    for (const g of [0.1, 0.15]) {
+      const outcome = computeTerminalValue({
+        method: "perpetuityGrowth",
+        finalUfcf: 100,
+        wacc: 0.1,
+        terminalGrowth: g,
+      });
+      assert.equal(outcome.ok, false);
+      if (outcome.ok) throw new Error("unreachable");
+      assert.equal(outcome.failure.code, "wacc-not-above-growth");
+    }
+  });
+
+  it("computes an exit multiple on terminal EBITDA", () => {
+    const outcome = computeTerminalValue({
+      method: "exitMultiple",
+      finalEbitda: 200,
+      exitMultiple: 12,
+    });
+    assert.equal(outcome.ok, true);
+    if (!outcome.ok) throw new Error("unreachable");
+    closeTo(outcome.terminalValue, 2400);
+  });
+
+  it("rejects a non-positive exit multiple", () => {
+    const outcome = computeTerminalValue({ method: "exitMultiple", finalEbitda: 200, exitMultiple: 0 });
+    assert.equal(outcome.ok, false);
+  });
+
+  it("lets an exit multiple value a company whose perpetuity is invalid", () => {
+    // Terminal growth above WACC blocks perpetuity but not an exit multiple.
+    const invalid = runDcf(anchor(), assumptions({ wacc: 0.06, terminalGrowth: 0.08 }));
+    assert.equal(invalid.ok, false);
+
+    const viaMultiple = runDcf(
+      anchor(),
+      assumptions({ wacc: 0.06, terminalGrowth: 0.08, terminalMethod: "exitMultiple" }),
+    );
+    assert.equal(viaMultiple.ok, true);
+  });
+
+  it("bands terminal reliance without declaring a valuation invalid", () => {
+    assert.equal(diagnoseTerminalReliance(0.5).band, "normal");
+    assert.equal(diagnoseTerminalReliance(0.72).band, "elevated");
+    assert.equal(diagnoseTerminalReliance(0.9).band, "high");
+    // An elevated reading is explicitly not a failure.
+    assert.ok(/not by itself a problem/i.test(diagnoseTerminalReliance(0.72).message));
+  });
+
+  it("carries the terminal method and basis into the result", () => {
+    const perpetuity = expectOk(runDcf(anchor(), assumptions()));
+    assert.equal(perpetuity.terminalMethod, "perpetuityGrowth");
+
+    const multiple = expectOk(
+      runDcf(anchor(), assumptions({ terminalMethod: "exitMultiple", exitMultiple: 11 })),
+    );
+    assert.equal(multiple.terminalMethod, "exitMultiple");
+    assert.ok(multiple.terminalBasis.includes("11.0×"));
+  });
+});
+
+describe("balance sheet alignment", () => {
+  it("discloses a stale balance sheet against the price date", () => {
+    const result = expectOk(
+      runDcf(
+        anchor({ balanceSheetDate: "2025-06-30", priceDate: "2026-08-14", balanceSheetForm: "10-Q" }),
+        assumptions(),
+      ),
+    );
+    const warning = result.warnings.find((w) => w.code === "stale-balance-sheet");
+    assert.ok(warning, "expected a staleness disclosure");
+    assert.ok(/10-Q/.test(warning!.message));
+  });
+
+  it("stays quiet when the balance sheet is recent", () => {
+    const result = expectOk(
+      runDcf(anchor({ balanceSheetDate: "2026-07-31", priceDate: "2026-08-14" }), assumptions()),
+    );
+    assert.ok(!result.warnings.some((w) => w.code === "stale-balance-sheet"));
+  });
+});
+
+describe("input provenance", () => {
+  it("records a source for every major input", () => {
+    const result = expectOk(runDcf(anchor(), assumptions()));
+    const byMetric = new Map(result.provenance.map((p) => [p.metric, p]));
+
+    assert.equal(byMetric.get("Base revenue")?.source, "reported");
+    assert.equal(byMetric.get("Net debt")?.source, "calculated");
+    assert.equal(byMetric.get("Stock price")?.source, "marketData");
+    assert.equal(byMetric.get("WACC")?.source, "userEntered");
+    assert.ok(byMetric.get("Net debt")?.derivation);
+  });
+
+  it("marks a calculated WACC distinctly from a custom one", () => {
+    const calculated = expectOk(runDcf(anchor(), assumptions({ waccMode: "calculated" })));
+    const entry = calculated.provenance.find((p) => p.metric === "WACC");
+    assert.equal(entry?.source, "calculated");
+  });
+
+  it("marks a missing input as missing rather than zero", () => {
+    const result = expectOk(runDcf(anchor({ minorityInterest: null }), assumptions()));
+    const nci = result.provenance.find((p) => p.metric === "Noncontrolling interests");
+    assert.equal(nci?.source, "missing");
+    assert.equal(nci?.value, null);
   });
 });
 
