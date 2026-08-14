@@ -1,0 +1,54 @@
+{
+  "capturedAt": "2026-08-14T05:36:22.000Z",
+  "fixtures": [
+    {
+      "ticker": "AAPL",
+      "cik": "0000320193",
+      "entityName": "Apple Inc.",
+      "why": "September year-end, complete tagging — the baseline case",
+      "kb": 1091
+    },
+    {
+      "ticker": "NVDA",
+      "cik": "0001045810",
+      "entityName": "NVIDIA CORP",
+      "why": "January year-end; filer labels it fiscal 2024, we must agree",
+      "kb": 1017
+    },
+    {
+      "ticker": "TGT",
+      "cik": "0000027419",
+      "entityName": "TARGET CORPORATION",
+      "why": "February year-end labeled fiscal 2023 — opposite convention to NVDA",
+      "kb": 1029
+    },
+    {
+      "ticker": "PLD",
+      "cik": "0001045609",
+      "entityName": "Prologis, Inc.",
+      "why": "large noncontrolling interests; balance sheet only closes when NCI is included",
+      "kb": 789
+    },
+    {
+      "ticker": "JNJ",
+      "cik": "0000200406",
+      "entityName": "Johnson & Johnson",
+      "why": "Kenvue separation; quarters legitimately do not reconcile to the year",
+      "kb": 958
+    },
+    {
+      "ticker": "WFC",
+      "cik": "0000072971",
+      "entityName": "WELLS        FARGO & COMPANY/MN",
+      "why": "bank taxonomy; revenue only resolves via RevenuesNetOfInterestExpense",
+      "kb": 748
+    },
+    {
+      "ticker": "COST",
+      "cik": "0000909832",
+      "entityName": "COSTCO WHOLESALE CORP /NEW",
+      "why": "tags gross profit in one year only — must not be back-filled on a different basis",
+      "kb": 1170
+    }
+  ]
+}

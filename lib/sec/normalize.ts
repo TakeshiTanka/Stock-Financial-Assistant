@@ -45,7 +45,28 @@ function gatherFacts(
   const taxonomy = companyFacts.facts?.[concept.taxonomy];
   if (!taxonomy) return [];
 
-  const out: Array<RawFact & { _tag: string }> = [];
+  return gatherByTag(companyFacts, concept).flatMap((group) => group.facts);
+}
+
+/**
+ * Collect a concept's facts grouped by tag, preserving the concept's tag order.
+ *
+ * Order matters because the candidate list is a preference ranking, not a set.
+ * Wells Fargo files both `RevenuesNetOfInterestExpense` and
+ * `InterestAndDividendIncomeOperating`; the first is the bank analogue of
+ * revenue, the second is gross interest income and roughly twice as large.
+ * Flattening the tags together and choosing by filing date would pick between
+ * them essentially at random, so callers walk the groups in order and stop at
+ * the first tag that covers the period.
+ */
+function gatherByTag(
+  companyFacts: CompanyFacts,
+  concept: ConceptDef,
+): Array<{ tag: string; facts: Array<RawFact & { _tag: string }> }> {
+  const taxonomy = companyFacts.facts?.[concept.taxonomy];
+  if (!taxonomy) return [];
+
+  const groups: Array<{ tag: string; facts: Array<RawFact & { _tag: string }> }> = [];
   for (const tag of concept.tags) {
     const entry = taxonomy[tag];
     if (!entry?.units) continue;
@@ -53,12 +74,31 @@ function gatherFacts(
     const preferred = concept.unit ?? "USD";
     const units = entry.units[preferred] ?? entry.units.USD ?? Object.values(entry.units)[0];
     if (!units) continue;
+
+    const facts: Array<RawFact & { _tag: string }> = [];
     for (const fact of units) {
       if (typeof fact.val !== "number" || !fact.end) continue;
-      out.push({ ...fact, _tag: tag });
+      facts.push({ ...fact, _tag: tag });
     }
+    if (facts.length) groups.push({ tag, facts });
   }
-  return out;
+  return groups;
+}
+
+/**
+ * Apply an alignment function to each tag group in preference order and return
+ * the first non-null result, so a lower-priority tag is only consulted for
+ * periods the preferred tag doesn't cover.
+ */
+function firstByPriority<T>(
+  groups: Array<{ tag: string; facts: Array<RawFact & { _tag: string }> }>,
+  align: (facts: Array<RawFact & { _tag: string }>) => T | null,
+): T | null {
+  for (const group of groups) {
+    const match = align(group.facts);
+    if (match !== null) return match;
+  }
+  return null;
 }
 
 /**
@@ -348,16 +388,17 @@ export function normalizeCompanyFacts(
   const facts: FactTable = {};
 
   for (const concept of CONCEPTS) {
-    const raw = gatherFacts(companyFacts, concept);
-    if (!raw.length) continue;
+    const groups = gatherByTag(companyFacts, concept);
+    if (!groups.length) continue;
 
     const series: Record<string, { value: number; tag: string; form?: string; filed?: string; accession?: string; derived?: boolean }> = {};
 
     for (const period of annual) {
-      const match =
+      const match = firstByPriority(groups, (raw) =>
         concept.kind === "instant"
           ? alignInstant(raw, period, 20)
-          : alignDuration(raw, period, { minDays: 340, maxDays: 380, tolerance: 20 });
+          : alignDuration(raw, period, { minDays: 340, maxDays: 380, tolerance: 20 }),
+      );
       if (!match) continue;
       series[period.key] = {
         value: concept.negate ? -match.val : match.val,
@@ -371,7 +412,7 @@ export function normalizeCompanyFacts(
     for (const period of quarterly) {
       const key = `Q:${period.key}`;
       if (concept.kind === "instant") {
-        const match = alignInstant(raw, period, 20);
+        const match = firstByPriority(groups, (raw) => alignInstant(raw, period, 20));
         if (match) {
           series[key] = {
             value: concept.negate ? -match.val : match.val,
@@ -385,7 +426,7 @@ export function normalizeCompanyFacts(
       }
 
       if (concept.cumulative) {
-        const result = alignCumulative(raw, period, quarterly);
+        const result = firstByPriority(groups, (raw) => alignCumulative(raw, period, quarterly));
         if (result) {
           series[key] = {
             value: concept.negate ? -result.value : result.value,
@@ -399,7 +440,9 @@ export function normalizeCompanyFacts(
         continue;
       }
 
-      const match = alignDuration(raw, period, { minDays: 80, maxDays: 100, tolerance: 20 });
+      const match = firstByPriority(groups, (raw) =>
+        alignDuration(raw, period, { minDays: 80, maxDays: 100, tolerance: 20 }),
+      );
       if (match) {
         series[key] = {
           value: concept.negate ? -match.val : match.val,

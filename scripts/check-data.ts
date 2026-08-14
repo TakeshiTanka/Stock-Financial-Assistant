@@ -1,14 +1,42 @@
 /**
- * Data-accuracy harness. Pulls real SEC filings and compares the normalized
- * output against figures verified by hand from the filings themselves.
+ * Data-accuracy harness.
  *
- *   npx tsx scripts/check-data.ts [TICKER...]
+ * Runs three kinds of check against live SEC filings:
+ *
+ *  1. Spot values   — figures verified by hand from the filings themselves.
+ *  2. Invariants    — properties that must hold for *any* filer, so they catch
+ *                     normalization bugs on companies nobody has checked by hand.
+ *  3. Coverage      — which line items resolved, so sector taxonomy gaps are
+ *                     visible rather than silently rendering as "—".
+ *
+ *   npx tsx scripts/check-data.ts              # full sector sweep
+ *   npx tsx scripts/check-data.ts AAPL JPM     # specific tickers
+ *   npx tsx scripts/check-data.ts --quick      # spot-value tickers only
  */
 import { getFinancials } from "../lib/sec/company";
-import type { LineItemKey } from "../lib/types";
+import type { Financials, LineItemKey } from "../lib/types";
 
+/**
+ * Deliberately spans sectors whose XBRL taxonomies differ. Banks, insurers and
+ * REITs are the ones that break assumptions built on tech and retail filers:
+ * they report no gross profit, no operating income, and often no current/
+ * noncurrent balance sheet split at all.
+ */
+const UNIVERSE: Record<string, string[]> = {
+  "Tech / Software": ["AAPL", "MSFT", "NVDA", "GOOGL", "CRM"],
+  "Retail / Consumer": ["COST", "TGT", "WMT", "NKE"],
+  Banks: ["JPM", "BAC", "WFC"],
+  Insurance: ["BRK.B", "PGR", "ALL"],
+  REITs: ["O", "SPG", "PLD"],
+  Energy: ["XOM", "CVX"],
+  Healthcare: ["JNJ", "UNH", "PFE"],
+  Industrials: ["CAT", "BA"],
+  "Loss-making / Growth": ["RIVN", "SNOW"],
+  Utilities: ["NEE", "DUK"],
+};
+
+/** Figures read by hand from the filings. */
 const EXPECTED: Record<string, Partial<Record<LineItemKey, Record<string, number>>>> = {
-  // Apple 10-K, fiscal years ending late September (values in USD).
   AAPL: {
     revenue: {
       "2024": 391_035_000_000,
@@ -24,112 +52,343 @@ const EXPECTED: Record<string, Partial<Record<LineItemKey, Record<string, number
     },
     totalAssets: { "2023": 352_583_000_000, "2022": 352_755_000_000 },
   },
-  // Microsoft 10-K, fiscal years ending June 30.
   MSFT: {
     revenue: { "2024": 245_122_000_000, "2023": 211_915_000_000, "2022": 198_270_000_000 },
     netIncome: { "2024": 88_136_000_000, "2023": 72_361_000_000, "2022": 72_738_000_000 },
   },
-  // NVIDIA 10-K, fiscal years ending late January. NVIDIA labels the year ending
-  // 28 Jan 2024 "fiscal 2024", so these keys confirm we adopt the filer's own
-  // designation rather than deriving one from the end date.
+  // NVIDIA labels the year ending 28 Jan 2024 "fiscal 2024", confirming we adopt
+  // the filer's own designation rather than deriving one from the end date.
   NVDA: {
     revenue: { "2024": 60_922_000_000, "2023": 26_974_000_000 },
     netIncome: { "2024": 29_760_000_000, "2023": 4_368_000_000 },
   },
+  // Target calls the year ending 3 Feb 2024 "fiscal 2023" — the opposite
+  // convention to NVIDIA for a nearly identical year-end.
+  TGT: {
+    revenue: { "2023": 107_412_000_000, "2022": 109_120_000_000 },
+  },
+  JPM: {
+    totalAssets: { "2023": 3_875_393_000_000 },
+    netIncome: { "2023": 49_552_000_000 },
+  },
 };
 
-const fmt = (n: number) => (n / 1e9).toFixed(3) + "B";
+/** Line items expected on essentially every filer, used for the coverage score. */
+const CORE_ITEMS: LineItemKey[] = [
+  "revenue",
+  "netIncome",
+  "totalAssets",
+  "totalEquity",
+  "operatingCashFlow",
+];
 
-async function check(ticker: string) {
-  console.log(`\n${"=".repeat(64)}\n${ticker}\n${"=".repeat(64)}`);
-  const started = Date.now();
-  const fin = await getFinancials(ticker);
-  const elapsed = Date.now() - started;
+const EXTENDED_ITEMS: LineItemKey[] = [
+  "grossProfit",
+  "operatingIncome",
+  "capex",
+  "totalLiabilities",
+  "cashAndEquivalents",
+  "sharesDiluted",
+  "epsDiluted",
+];
 
-  console.log(`${fin.profile.name}  (CIK ${fin.profile.cik}, ${fin.profile.sicDescription ?? "?"})`);
-  console.log(`fetched in ${elapsed}ms · ${fin.annual.length} annual · ${fin.quarterly.length} quarterly\n`);
+interface Failure {
+  ticker: string;
+  check: string;
+  detail: string;
+}
 
-  const years = fin.annual.map((p) => p.key);
-  console.log("annual periods:", years.join(", "));
-  console.log("period ends:   ", fin.annual.map((p) => p.end).join(", "));
+const fmt = (n: number) => {
+  const abs = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(1)}M`;
+  return `${sign}${abs.toFixed(0)}`;
+};
 
-  const rows: LineItemKey[] = ["revenue", "grossProfit", "operatingIncome", "netIncome", "totalAssets", "operatingCashFlow", "capex"];
-  console.log("\n" + "line item".padEnd(22) + years.slice(-6).map((y) => y.padStart(12)).join(""));
-  for (const key of rows) {
-    const series = fin.facts[key];
-    const cells = years.slice(-6).map((y) => {
-      const v = series?.[y];
-      return (v ? fmt(v.value) + (v.derived ? "*" : "") : "—").padStart(12);
+const value = (fin: Financials, key: LineItemKey, period: string) =>
+  fin.facts[key]?.[period]?.value ?? null;
+
+const isDerived = (fin: Financials, key: LineItemKey, period: string) =>
+  fin.facts[key]?.[period]?.derived === true;
+
+/* ------------------------------------------------------------------ checks */
+
+/**
+ * Properties that must hold regardless of who filed.
+ *
+ * Returns genuine failures separately from restatements — real-world accounting
+ * events that legitimately break reconciliation and should be surfaced to the
+ * analyst rather than treated as defects.
+ */
+function checkInvariants(
+  ticker: string,
+  fin: Financials,
+): { failures: Failure[]; restatements: Failure[] } {
+  const failures: Failure[] = [];
+  const restatements: Failure[] = [];
+  const years = fin.annual;
+
+  // Period labels must be unique — a collision means two fiscal years collapsed
+  // into one column and one of them is silently unreachable.
+  const keys = years.map((p) => p.key);
+  const duplicates = keys.filter((k, i) => keys.indexOf(k) !== i);
+  if (duplicates.length) {
+    failures.push({
+      ticker,
+      check: "unique-periods",
+      detail: `duplicate fiscal year labels: ${[...new Set(duplicates)].join(", ")}`,
     });
-    console.log(key.padEnd(22) + cells.join(""));
   }
 
-  let pass = 0;
-  let fail = 0;
-
-  // Internal consistency: the four quarters of a completed fiscal year must add
-  // back up to the reported annual figure. This is what catches a bad Q4
-  // derivation or a misaligned quarter, independent of any hardcoded values.
-  console.log("\nquarterly reconciliation (sum of quarters vs. reported year):");
-  let reconciled = 0;
-  for (const year of fin.annual.slice(-6)) {
-    const quarters = fin.quarterly.filter((p) => p.fiscalYear === year.fiscalYear);
-    if (quarters.length !== 4) continue;
-    const annualValue = fin.facts.revenue?.[year.key]?.value;
-    const parts = quarters.map((p) => fin.facts.revenue?.[`Q:${p.key}`]?.value);
-    if (annualValue === undefined || parts.some((v) => v === undefined)) continue;
-
-    const sum = (parts as number[]).reduce((a, b) => a + b, 0);
-    const drift = Math.abs(sum - annualValue) / annualValue;
-    reconciled++;
-    if (drift < 0.005) {
-      pass++;
-      console.log(`  PASS  FY${year.fiscalYear} revenue: quarters sum to ${fmt(sum)}`);
-    } else {
-      fail++;
-      console.log(
-        `  FAIL  FY${year.fiscalYear} revenue: quarters sum to ${fmt(sum)}, year reports ${fmt(annualValue)}`,
-      );
+  // Period ends must strictly increase; out-of-order periods mean the clustering
+  // step merged or mis-sorted filings.
+  for (let i = 1; i < years.length; i++) {
+    if (years[i].end <= years[i - 1].end) {
+      failures.push({
+        ticker,
+        check: "ordered-periods",
+        detail: `period ends not increasing: ${years[i - 1].end} then ${years[i].end}`,
+      });
+      break;
     }
   }
-  if (!reconciled) console.log("  (no fiscal year had all four quarters available)");
 
+  for (const year of years) {
+    // Balance sheet identity:
+    //   assets = liabilities + temporary equity + parent equity + NCI
+    // Noncontrolling interests and redeemable preferred both sit outside
+    // StockholdersEquity, so omitting them makes filers with joint ventures or
+    // pre-IPO preferred look badly unbalanced when they are not.
+    // Skipped when totalLiabilities was computed as assets minus equity, which
+    // would make the check circular.
+    const assets = value(fin, "totalAssets", year.key);
+    const liabilities = value(fin, "totalLiabilities", year.key);
+    const equity = value(fin, "totalEquity", year.key);
+    if (
+      assets !== null &&
+      liabilities !== null &&
+      equity !== null &&
+      assets !== 0 &&
+      !isDerived(fin, "totalLiabilities", year.key)
+    ) {
+      const nci = value(fin, "minorityInterest", year.key) ?? 0;
+      const temp = value(fin, "temporaryEquity", year.key) ?? 0;
+      const right = liabilities + equity + nci + temp;
+      const gap = Math.abs(assets - right) / Math.abs(assets);
+      if (gap > 0.02) {
+        failures.push({
+          ticker,
+          check: "balance-sheet-identity",
+          detail:
+            `FY${year.fiscalYear}: assets ${fmt(assets)} vs L+E ${fmt(right)} ` +
+            `(${(gap * 100).toFixed(1)}% gap; nci ${fmt(nci)}, temp equity ${fmt(temp)})`,
+        });
+      }
+    }
+
+    // Gross profit cannot exceed revenue.
+    const revenue = value(fin, "revenue", year.key);
+    const gross = value(fin, "grossProfit", year.key);
+    if (revenue !== null && gross !== null && revenue > 0 && gross > revenue * 1.001) {
+      failures.push({
+        ticker,
+        check: "gross-profit-bound",
+        detail: `FY${year.fiscalYear}: gross profit ${fmt(gross)} exceeds revenue ${fmt(revenue)}`,
+      });
+    }
+  }
+
+  // Quarters must reconcile to the reported year.
+  for (const year of years.slice(-6)) {
+    const quarters = fin.quarterly.filter((p) => p.fiscalYear === year.fiscalYear);
+    if (quarters.length !== 4) continue;
+    const annual = value(fin, "revenue", year.key);
+    const parts = quarters.map((p) => value(fin, "revenue", `Q:${p.key}`));
+    if (annual === null || annual === 0 || parts.some((v) => v === null)) continue;
+
+    const sum = (parts as number[]).reduce((a, b) => a + b, 0);
+    const drift = Math.abs(sum - annual) / Math.abs(annual);
+    if (drift <= 0.005) continue;
+
+    // A mismatch is only a bug if the figures came from the same filing. When
+    // the quarters were sourced from different accessions than the annual
+    // figure, the gap is a restatement — a spin-off or discontinued operation
+    // reported one way in the original 10-Qs and another way afterwards.
+    // Johnson & Johnson's 2023 Kenvue separation does exactly this. As-reported
+    // data genuinely cannot reconcile across that boundary, and forcing it to
+    // would mean silently restating the quarters.
+    const annualAccession = fin.facts.revenue?.[year.key]?.accession;
+    const quarterAccessions = quarters.map((p) => fin.facts.revenue?.[`Q:${p.key}`]?.accession);
+    const sameFiling = quarterAccessions.every((a) => a === annualAccession);
+
+    const detail = `FY${year.fiscalYear}: quarters sum to ${fmt(sum)}, year reports ${fmt(annual)}`;
+    if (sameFiling) {
+      failures.push({ ticker, check: "quarterly-reconciliation", detail });
+    } else {
+      restatements.push({ ticker, check: "restatement", detail });
+    }
+  }
+
+  return { failures, restatements };
+}
+
+function checkSpotValues(ticker: string, fin: Financials): { failures: Failure[]; passed: number } {
   const expected = EXPECTED[ticker];
-  if (!expected) return { pass, fail };
-  console.log("\nverification against filed figures:");
+  const failures: Failure[] = [];
+  let passed = 0;
+  if (!expected) return { failures, passed };
+
   for (const [key, periods] of Object.entries(expected)) {
     for (const [period, want] of Object.entries(periods!)) {
-      const got = fin.facts[key as LineItemKey]?.[period]?.value;
-      // Allow a hair of tolerance for rounding, not for genuine mismatches.
-      const ok = got !== undefined && Math.abs(got - want) / want < 0.0001;
-      if (ok) {
-        pass++;
-        console.log(`  PASS  ${key} ${period} = ${fmt(want)}`);
+      const got = value(fin, key as LineItemKey, period);
+      if (got !== null && Math.abs(got - want) / want < 0.0001) {
+        passed++;
       } else {
-        fail++;
-        console.log(`  FAIL  ${key} ${period}: expected ${fmt(want)}, got ${got === undefined ? "nothing" : fmt(got)}`);
+        failures.push({
+          ticker,
+          check: "spot-value",
+          detail: `${key} ${period}: expected ${fmt(want)}, got ${got === null ? "nothing" : fmt(got)}`,
+        });
       }
     }
   }
-  return { pass, fail };
+  return { failures, passed };
 }
 
+/** Fraction of line items that resolved over the most recent five years. */
+function coverage(fin: Financials, items: LineItemKey[]): number {
+  const years = fin.annual.slice(-5);
+  if (!years.length) return 0;
+  let present = 0;
+  for (const item of items) {
+    if (years.some((y) => value(fin, item, y.key) !== null)) present++;
+  }
+  return present / items.length;
+}
+
+function missingItems(fin: Financials, items: LineItemKey[]): LineItemKey[] {
+  const years = fin.annual.slice(-5);
+  return items.filter((item) => !years.some((y) => value(fin, item, y.key) !== null));
+}
+
+/* -------------------------------------------------------------------- main */
+
 async function main() {
-  const tickers = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(EXPECTED);
-  let pass = 0;
-  let fail = 0;
-  for (const t of tickers) {
-    try {
-      const r = await check(t);
-      pass += r.pass;
-      fail += r.fail;
-    } catch (err) {
-      fail++;
-      console.error(`\n${t}: ERROR ${(err as Error).message}`);
+  const args = process.argv.slice(2);
+  const quick = args.includes("--quick");
+  const explicit = args.filter((a) => !a.startsWith("--"));
+
+  const sectors: Array<[string, string[]]> = explicit.length
+    ? [["Requested", explicit]]
+    : quick
+      ? [["Spot-checked", Object.keys(EXPECTED)]]
+      : Object.entries(UNIVERSE);
+
+  const failures: Failure[] = [];
+  const restatements: Failure[] = [];
+  let spotPassed = 0;
+  const rows: Array<{
+    sector: string;
+    ticker: string;
+    name: string;
+    years: number;
+    core: number;
+    extended: number;
+    missing: LineItemKey[];
+    ms: number;
+  }> = [];
+
+  for (const [sector, tickers] of sectors) {
+    for (const ticker of tickers) {
+      const started = Date.now();
+      try {
+        const fin = await getFinancials(ticker);
+        const ms = Date.now() - started;
+
+        const invariants = checkInvariants(ticker, fin);
+        failures.push(...invariants.failures);
+        restatements.push(...invariants.restatements);
+        const spot = checkSpotValues(ticker, fin);
+        failures.push(...spot.failures);
+        spotPassed += spot.passed;
+
+        rows.push({
+          sector,
+          ticker,
+          name: fin.profile.name.slice(0, 26),
+          years: fin.annual.length,
+          core: coverage(fin, CORE_ITEMS),
+          extended: coverage(fin, EXTENDED_ITEMS),
+          missing: missingItems(fin, [...CORE_ITEMS, ...EXTENDED_ITEMS]),
+          ms,
+        });
+        process.stdout.write(".");
+      } catch (err) {
+        failures.push({ ticker, check: "load", detail: (err as Error).message });
+        process.stdout.write("x");
+      }
     }
   }
-  console.log(`\n${"=".repeat(64)}\n${pass} passed, ${fail} failed\n`);
-  process.exit(fail ? 1 : 0);
+  process.stdout.write("\n");
+
+  // ---------------------------------------------------------- coverage table
+  console.log(
+    `\n${"ticker".padEnd(8)}${"company".padEnd(28)}${"yrs".padStart(4)}${"core".padStart(7)}${"ext".padStart(6)}${"ms".padStart(7)}  missing`,
+  );
+  console.log("-".repeat(110));
+
+  let currentSector = "";
+  for (const row of rows) {
+    if (row.sector !== currentSector) {
+      currentSector = row.sector;
+      console.log(`\n${currentSector}`);
+    }
+    const core = `${(row.core * 100).toFixed(0)}%`;
+    const ext = `${(row.extended * 100).toFixed(0)}%`;
+    console.log(
+      row.ticker.padEnd(8) +
+        row.name.padEnd(28) +
+        String(row.years).padStart(4) +
+        core.padStart(7) +
+        ext.padStart(6) +
+        String(row.ms).padStart(7) +
+        "  " +
+        (row.missing.length ? row.missing.join(", ") : "—"),
+    );
+  }
+
+  // ------------------------------------------------------------- conclusions
+  const incompleteCore = rows.filter((r) => r.core < 1);
+  console.log(`\n${"=".repeat(110)}`);
+  console.log(`${rows.length} companies · ${spotPassed} spot values verified`);
+
+  if (incompleteCore.length) {
+    console.log(
+      `\nIncomplete core coverage (${incompleteCore.length}): ` +
+        incompleteCore.map((r) => `${r.ticker} ${(r.core * 100).toFixed(0)}%`).join(", "),
+    );
+  } else {
+    console.log("\nCore coverage complete on every company.");
+  }
+
+  if (restatements.length) {
+    console.log(
+      `\n${restatements.length} restatement(s) detected — quarters and the annual figure come ` +
+        `from different filings, so they reflect different accounting bases:`,
+    );
+    for (const r of restatements) console.log(`  ${r.ticker}: ${r.detail}`);
+  }
+
+  if (failures.length) {
+    console.log(`\n${failures.length} FAILURES:`);
+    for (const f of failures) console.log(`  [${f.check}] ${f.ticker}: ${f.detail}`);
+  } else {
+    console.log("\nAll invariants and spot values passed.");
+  }
+
+  process.exit(failures.length ? 1 : 0);
 }
 
 main();

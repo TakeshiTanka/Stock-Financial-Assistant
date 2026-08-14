@@ -1,6 +1,7 @@
 import { ONE_WEEK, readCache, readCacheStale, writeCache } from "@/lib/cache";
 import type { TickerRecord } from "@/lib/types";
 import { secFetchJson } from "./client";
+import { overrideForTicker } from "./entity-overrides";
 
 interface RawTickerEntry {
   cik_str: number;
@@ -63,11 +64,15 @@ function normalizeSymbol(symbol: string): string {
 export async function lookupTicker(symbol: string): Promise<TickerRecord | null> {
   const records = await loadTickers();
   const target = symbol.toUpperCase();
-  const exact = records.find((r) => r.ticker === target);
-  if (exact) return exact;
 
-  const loose = normalizeSymbol(symbol);
-  return records.find((r) => normalizeSymbol(r.ticker) === loose) ?? null;
+  const exact = records.find((r) => r.ticker === target);
+  const loose = exact ?? records.find((r) => normalizeSymbol(r.ticker) === normalizeSymbol(symbol));
+  if (!loose) return null;
+
+  // Redirect to the predecessor entity when a reorganization has moved the
+  // ticker to a new CIK that holds none of the history.
+  const override = overrideForTicker(loose.ticker);
+  return override ? { ...loose, cik: override.cik } : loose;
 }
 
 /**

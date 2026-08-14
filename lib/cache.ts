@@ -9,13 +9,24 @@ import path from "node:path";
  */
 const CACHE_DIR = path.join(process.cwd(), ".cache");
 
+/**
+ * Bump whenever the shape or meaning of cached data changes — a new line item,
+ * a different period-labeling rule, a fix to how a figure is selected.
+ *
+ * Entries are stored under a directory named for this version, so raising it
+ * makes every prior entry unreachable and forces a refetch. Without it, changing
+ * the normalizer leaves yesterday's differently-shaped JSON in place and the app
+ * quietly serves stale results that no longer match the code.
+ */
+export const CACHE_VERSION = "v2";
+
 async function ensureDir(dir: string) {
   await fs.mkdir(dir, { recursive: true });
 }
 
 function cachePath(namespace: string, key: string) {
   const safe = key.replace(/[^A-Za-z0-9._-]/g, "_");
-  return path.join(CACHE_DIR, namespace, `${safe}.json`);
+  return path.join(CACHE_DIR, CACHE_VERSION, namespace, `${safe}.json`);
 }
 
 export async function readCache<T>(

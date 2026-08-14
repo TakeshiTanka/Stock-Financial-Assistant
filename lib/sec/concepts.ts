@@ -46,6 +46,11 @@ export const CONCEPTS: ConceptDef[] = [
       "Revenues",
       "SalesRevenueNet",
       "SalesRevenueGoodsNet",
+      // Banks report top line net of interest expense; this is the closest
+      // analogue to revenue for them. Kept last so it is only reached by filers
+      // that report nothing above — tags are tried in order, not merged.
+      "RevenuesNetOfInterestExpense",
+      "InterestAndDividendIncomeOperating",
     ],
   },
   {
@@ -293,6 +298,35 @@ export const CONCEPTS: ConceptDef[] = [
     tags: [
       "StockholdersEquity",
       "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    ],
+  },
+  {
+    // Equity attributable to outside owners of consolidated subsidiaries. Sits
+    // outside StockholdersEquity, so without it the balance sheet appears not to
+    // balance for filers with large joint-venture structures — NextEra carries
+    // nearly $12B here, Prologis $4.6B.
+    key: "minorityInterest",
+    label: "Noncontrolling Interests",
+    statement: "balance",
+    kind: "instant",
+    taxonomy: "us-gaap",
+    depth: 1,
+    tags: ["MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount"],
+  },
+  {
+    // Redeemable instruments — typically pre-IPO convertible preferred — that
+    // are neither liability nor permanent equity and sit between the two on the
+    // balance sheet. Without it, pre-IPO years appear to have negative equity
+    // far exceeding assets.
+    key: "temporaryEquity",
+    label: "Temporary Equity",
+    statement: "balance",
+    kind: "instant",
+    taxonomy: "us-gaap",
+    depth: 1,
+    tags: [
+      "TemporaryEquityCarryingAmountAttributableToParent",
+      "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests",
     ],
   },
   {

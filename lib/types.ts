@@ -53,6 +53,8 @@ export type LineItemKey =
   | "shortTermDebt"
   | "longTermDebt"
   | "totalEquity"
+  | "minorityInterest"
+  | "temporaryEquity"
   | "retainedEarnings"
   | "sharesOutstanding"
   // Cash flow
