@@ -16,6 +16,7 @@ Then open http://localhost:3000 and search a ticker.
 | **Overview** | Headline metrics, revenue vs. net income, margins, free cash flow, 10-year price |
 | **Financials** | Income statement, balance sheet, cash flow — 10 annual or 12 quarterly periods |
 | **Ratios** | ~25 ratios across profitability, growth, returns, leverage, cash flow, per-share |
+| **Valuation** | Five-year unlevered DCF with editable assumptions, bear/base/bull cases, sensitivity table |
 | **Chart Studio** | Pick any line item or ratio, style it, export PNG / SVG / CSV |
 | **Filings** | Recent 10-K / 10-Q / 8-K with direct EDGAR links |
 
@@ -68,6 +69,27 @@ gross margin renders stacked small multiples inside one figure instead.
 
 Export options: **PNG** at 3× (a 16:9 figure exports at 3840×2160), **SVG** vector for
 Illustrator/Figma, **CSV** of the underlying data, and **Copy image** to paste directly into a slide.
+
+## Valuation engine
+
+`lib/valuation/` holds a pure, typed DCF engine that imports nothing from React:
+`inputs.ts` turns normalized filings into an anchor and history-derived defaults, `dcf.ts` runs the
+model, `scenarios.ts` seeds three independent cases, and `sensitivity.ts` reruns the engine per grid
+cell. All rates are decimals, all money is absolute USD, and outflows are entered positive.
+
+The engine returns a discriminated union rather than a number. A model missing its diluted share
+count returns `{ ok: false, missing }` with no `result` field at all, so a missing input cannot be
+read as zero anywhere downstream — the guarantee is enforced by the type system, not by callers
+remembering to check. Terminal growth at or above WACC is treated the same way: a broken assumption,
+not a number to clamp.
+
+```bash
+npx tsx scripts/verify-dcf-manually.ts AAPL
+```
+
+Rebuilds a company's model longhand with separate arithmetic and compares against the engine, so a
+formula error surfaces as a mismatch rather than being reproduced identically on both sides.
+`npx tsx scripts/check-valuation.ts` sweeps companies chosen to break it in different ways.
 
 ## Verifying the data
 

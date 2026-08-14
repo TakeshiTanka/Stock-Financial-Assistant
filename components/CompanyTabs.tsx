@@ -7,6 +7,7 @@ const TABS = [
   { segment: "", label: "Overview" },
   { segment: "financials", label: "Financials" },
   { segment: "ratios", label: "Ratios" },
+  { segment: "valuation", label: "Valuation" },
   { segment: "charts", label: "Chart Studio" },
   { segment: "filings", label: "Filings" },
 ];

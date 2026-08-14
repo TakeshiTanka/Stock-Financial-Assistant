@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EChart, type ChartHandle } from "@/components/charts/EChart";
+import { Button, Segmented, Select } from "@/components/ui/Controls";
 import {
   PALETTES,
   buildChartOption,
@@ -401,85 +402,5 @@ export function ChartStudio({
         )}
       </div>
     </div>
-  );
-}
-
-function Segmented({
-  options,
-  value,
-  onChange,
-}: {
-  options: Array<{ id: string; label: string }>;
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <div className="inline-flex rounded border border-border bg-surface p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          onClick={() => onChange(o.id)}
-          className={`rounded px-2 py-1 transition-colors ${
-            value === o.id ? "bg-raised font-medium text-ink shadow-sm" : "text-ink-muted"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Select({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  value: string;
-  onChange: (id: string) => void;
-  options: Array<{ id: string; label: string }>;
-}) {
-  return (
-    <label className="flex items-center gap-1.5 text-ink-muted">
-      {label}
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="rounded border border-border bg-surface px-2 py-1 text-ink outline-none focus:border-accent"
-      >
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function Button({
-  children,
-  onClick,
-  primary,
-}: {
-  children: React.ReactNode;
-  onClick: () => void;
-  primary?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-        primary
-          ? "border-accent bg-accent text-white hover:opacity-90"
-          : "border-border bg-surface text-ink hover:border-border-strong"
-      }`}
-    >
-      {children}
-    </button>
   );
 }
