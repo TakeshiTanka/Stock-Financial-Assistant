@@ -1,13 +1,13 @@
+import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
-import { formatMetric } from "@/lib/format";
-import { computeMetricSeries, metricGroups } from "@/lib/metrics";
+import { buildMetricLineage } from "@/lib/lineage";
+import { metricGroups } from "@/lib/metrics";
 
 export default async function RatiosPage({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
   const { financials } = await loadCompanyOrNotFound(ticker);
 
   const periods = financials.annual.slice(-10);
-  const periodKeys = periods.map((p) => p.key);
   const groups = metricGroups();
 
   return (
@@ -18,12 +18,18 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
       </p>
 
       {groups.map(({ group, metrics }) => {
+        // Lineage is built once per cell and carries both the value and the
+        // provenance of every input, so the table renders no arithmetic itself.
         const rows = metrics
           .map((metric) => ({
             metric,
-            values: computeMetricSeries(metric, financials.facts, periodKeys),
+            lineages: periods.map((period, i) =>
+              buildMetricLineage(metric, financials.facts, period, i > 0 ? periods[i - 1] : null, {
+                cik: financials.profile.cik,
+              }),
+            ),
           }))
-          .filter((row) => row.values.some((v) => v !== null));
+          .filter((row) => row.lineages.some((l) => l.value !== null));
 
         if (!rows.length) return null;
 
@@ -45,14 +51,14 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ metric, values }) => (
+                  {rows.map(({ metric, lineages }) => (
                     <tr key={metric.key} className="border-b border-border last:border-0">
                       <td className="sticky-col px-3 py-1.5" title={metric.description}>
                         {metric.label}
                       </td>
-                      {values.map((value, i) => (
+                      {lineages.map((lineage, i) => (
                         <td key={i} className="tabular px-3 py-1.5 text-right">
-                          {formatMetric(value, metric.format)}
+                          <ProvenanceCell formatted={lineage.formatted} lineage={lineage} />
                         </td>
                       ))}
                     </tr>

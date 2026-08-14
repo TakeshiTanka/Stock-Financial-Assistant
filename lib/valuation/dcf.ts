@@ -11,7 +11,7 @@
  */
 
 import { applicabilityLabel } from "./classification";
-import { fromValue, type ProvenanceEntry } from "./provenance";
+import { fromValue, type ProvenanceEntry } from "@/lib/provenance";
 import { MIN_WACC_SPREAD, computeTerminalValue, diagnoseTerminalReliance } from "./terminal";
 import type {
   DcfAnchor,

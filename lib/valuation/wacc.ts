@@ -10,7 +10,7 @@
  * Units follow the valuation contract: rates are decimals, money is absolute USD.
  */
 
-import type { InputSource } from "./provenance";
+import type { InputSource } from "@/lib/provenance";
 
 export interface WaccInput<T = number> {
   value: T | null;

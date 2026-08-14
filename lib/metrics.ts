@@ -1,4 +1,4 @@
-import type { FactTable, LineItemKey } from "@/lib/types";
+import type { FactTable, FactValue, LineItemKey } from "@/lib/types";
 
 export type MetricFormat = "percent" | "ratio" | "currency" | "perShare" | "multiple";
 
@@ -338,6 +338,58 @@ export function computeMetricSeries(
       return null;
     }
   });
+}
+
+/**
+ * Evaluate a metric while recording which line items it read.
+ *
+ * The inputs are captured by instrumenting the context rather than declared
+ * alongside each metric. A hand-maintained input list is a second statement of
+ * the formula and drifts from `compute` the first time anyone edits one and not
+ * the other; recording actual reads cannot disagree with the calculation.
+ *
+ * Reads that found nothing are recorded too, with a null fact. When a metric
+ * cannot be computed, the most useful answer is which input was absent — a
+ * gross margin that renders as a dash should be able to say that gross profit
+ * was never tagged, rather than showing an empty explanation.
+ */
+export function computeMetricWithLineage(
+  metric: MetricDef,
+  facts: FactTable,
+  periodKey: string,
+  previousKey: string | null,
+): {
+  value: number | null;
+  /** Line items the metric touched, in access order, resolved or not. */
+  reads: Array<{ lineItem: LineItemKey; period: string; fact: FactValue | null }>;
+} {
+  const reads: Array<{ lineItem: LineItemKey; period: string; fact: FactValue | null }> = [];
+  const seen = new Set<string>();
+
+  const record = (lineItem: LineItemKey, period: string) => {
+    const fact = facts[lineItem]?.[period] ?? null;
+    const dedupeKey = `${lineItem}@${period}`;
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      reads.push({ lineItem, period, fact });
+    }
+    return fact?.value ?? null;
+  };
+
+  const ctx: MetricContext = {
+    get: (lineItem) => record(lineItem, periodKey),
+    prev: (lineItem) => (previousKey ? record(lineItem, previousKey) : null),
+  };
+
+  let value: number | null = null;
+  try {
+    const computed = metric.compute(ctx);
+    value = computed !== null && Number.isFinite(computed) ? computed : null;
+  } catch {
+    value = null;
+  }
+
+  return { value, reads };
 }
 
 export interface CagrResult {

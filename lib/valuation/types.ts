@@ -17,7 +17,7 @@
 
 import type { LineItemKey } from "@/lib/types";
 import type { CompanyClassification } from "./classification";
-import type { ProvenanceEntry } from "./provenance";
+import type { ProvenanceEntry } from "@/lib/provenance";
 import type { TerminalDiagnostic, TerminalMethod } from "./terminal";
 
 /** Per-year forecast drivers. One of these per forecast year. */

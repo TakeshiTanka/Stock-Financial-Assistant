@@ -391,7 +391,7 @@ export function normalizeCompanyFacts(
     const groups = gatherByTag(companyFacts, concept);
     if (!groups.length) continue;
 
-    const series: Record<string, { value: number; tag: string; form?: string; filed?: string; accession?: string; derived?: boolean }> = {};
+    const series: Record<string, { value: number; tag: string; start?: string; end?: string; form?: string; filed?: string; accession?: string; derived?: boolean }> = {};
 
     for (const period of annual) {
       const match = firstByPriority(groups, (raw) =>
@@ -403,6 +403,8 @@ export function normalizeCompanyFacts(
       series[period.key] = {
         value: concept.negate ? -match.val : match.val,
         tag: match._tag,
+        start: match.start,
+        end: match.end,
         form: match.form,
         filed: match.filed,
         accession: match.accn,
@@ -417,6 +419,8 @@ export function normalizeCompanyFacts(
           series[key] = {
             value: concept.negate ? -match.val : match.val,
             tag: match._tag,
+            start: match.start,
+            end: match.end,
             form: match.form,
             filed: match.filed,
             accession: match.accn,
@@ -431,6 +435,8 @@ export function normalizeCompanyFacts(
           series[key] = {
             value: concept.negate ? -result.value : result.value,
             tag: result.fact._tag,
+            start: result.fact.start,
+            end: result.fact.end,
             form: result.fact.form,
             filed: result.fact.filed,
             accession: result.fact.accn,
@@ -447,6 +453,8 @@ export function normalizeCompanyFacts(
         series[key] = {
           value: concept.negate ? -match.val : match.val,
           tag: match._tag,
+          start: match.start,
+          end: match.end,
           form: match.form,
           filed: match.filed,
           accession: match.accn,

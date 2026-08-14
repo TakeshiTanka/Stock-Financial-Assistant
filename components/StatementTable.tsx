@@ -1,4 +1,6 @@
+import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
 import { formatLineItem } from "@/lib/format";
+import { fromFact } from "@/lib/provenance";
 import { conceptsFor } from "@/lib/sec/concepts";
 import type { Financials, Statement } from "@/lib/types";
 
@@ -21,6 +23,7 @@ export function StatementTable({
   limit: number;
 }) {
   const periods = (basis === "annual" ? financials.annual : financials.quarterly).slice(-limit);
+  const cik = financials.profile.cik;
   const concepts = conceptsFor(statement);
   const prefix = basis === "annual" ? "" : "Q:";
 
@@ -67,19 +70,24 @@ export function StatementTable({
                 {concept.label}
               </td>
               {cells.map((cell, i) => (
-                <td
-                  key={i}
-                  className="tabular px-3 py-1.5 text-right"
-                  title={
-                    cell
-                      ? `${cell.tag}${cell.form ? ` · ${cell.form}` : ""}${
-                          cell.filed ? ` · filed ${cell.filed}` : ""
-                        }${cell.derived ? " · computed" : ""}`
-                      : undefined
-                  }
-                >
-                  {formatLineItem(cell?.value, concept.unit)}
-                  {cell?.derived && <span className="text-ink-faint" title="Computed value">*</span>}
+                <td key={i} className="tabular px-3 py-1.5 text-right">
+                  <ProvenanceCell
+                    formatted={formatLineItem(cell?.value, concept.unit)}
+                    entry={fromFact(concept.label, cell ?? undefined, {
+                      formatted: formatLineItem(cell?.value, concept.unit),
+                      unit:
+                        concept.unit === "USD/shares"
+                          ? "perShare"
+                          : concept.unit === "shares"
+                            ? "shares"
+                            : "USD",
+                      lineItem: concept.key,
+                      period: periods[i],
+                      periodLabel:
+                        basis === "annual" ? `FY${periods[i].fiscalYear}` : periods[i].key,
+                      cik,
+                    })}
+                  />
                 </td>
               ))}
             </tr>

@@ -74,6 +74,10 @@ export interface FactValue {
   value: number;
   /** The us-gaap/dei tag the number came from — shown in the UI for auditability. */
   tag: string;
+  /** Reporting window start for duration facts, ISO. Absent for instants. */
+  start?: string;
+  /** Reporting window end, ISO. */
+  end?: string;
   form?: string;
   filed?: string;
   accession?: string;

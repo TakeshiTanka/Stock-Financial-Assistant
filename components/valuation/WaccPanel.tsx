@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { PercentInput, Segmented } from "@/components/ui/Controls";
 import { formatCurrency, formatPercent } from "@/lib/format";
-import { SOURCE_LABELS } from "@/lib/valuation/provenance";
+import { SOURCE_LABELS } from "@/lib/provenance";
 import type { WaccInputs, WaccOutcome } from "@/lib/valuation/wacc";
 
 /**
