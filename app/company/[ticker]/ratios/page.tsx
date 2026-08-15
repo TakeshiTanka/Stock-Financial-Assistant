@@ -30,7 +30,8 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
   const groups = metricGroups();
 
   return (
-    <ProvenanceScope ticker={financials.profile.ticker}>
+    <>
+      <ProvenanceScope ticker={financials.profile.ticker} />
       <div className="space-y-6">
       <p className="text-[12px] text-ink-faint">
         Every ratio is computed from the as-reported line items on the Financials tab — nothing here
@@ -96,6 +97,6 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
         );
       })}
       </div>
-    </ProvenanceScope>
+    </>
   );
 }

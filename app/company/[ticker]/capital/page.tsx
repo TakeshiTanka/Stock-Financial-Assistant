@@ -59,7 +59,8 @@ export default async function CapitalPage({
   const shareCagr = cagr(buybacks.map((y) => y.dilutedShares));
 
   return (
-    <ProvenanceScope ticker={symbol}>
+    <>
+      <ProvenanceScope ticker={symbol} />
       <div className="space-y-8">
         <p className="text-[12px] text-ink-faint">
           Cash actually paid, read from the financing and investing sections of the cash flow
@@ -307,7 +308,7 @@ export default async function CapitalPage({
           </section>
         )}
       </div>
-    </ProvenanceScope>
+    </>
   );
 }
 

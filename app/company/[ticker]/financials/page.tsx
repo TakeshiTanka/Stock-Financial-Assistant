@@ -36,7 +36,8 @@ export default async function FinancialsPage({
   const limit = basis === "annual" ? 10 : 12;
 
   return (
-    <ProvenanceScope ticker={financials.profile.ticker}>
+    <>
+      <ProvenanceScope ticker={financials.profile.ticker} />
       <div className="space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div className="inline-flex rounded border border-border bg-surface p-0.5 text-[12px]">
@@ -71,6 +72,6 @@ export default async function FinancialsPage({
           </section>
         ))}
       </div>
-    </ProvenanceScope>
+    </>
   );
 }

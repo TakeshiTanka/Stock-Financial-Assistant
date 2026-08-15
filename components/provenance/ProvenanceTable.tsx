@@ -45,18 +45,14 @@ export function ValueCell({
 }
 
 /**
- * Wraps the tables on a page and handles opening any cell inside them.
+ * Enables provenance for every cell on a page.
  *
- * One instance per page. `ticker` lives here rather than on every cell.
+ * Rendered once, anywhere in the page. It wraps nothing and renders nothing
+ * until a cell is opened — the tables stay plain server output and never pass
+ * through a client boundary. `ticker` lives here rather than on every cell.
  */
-export function ProvenanceScope({
-  ticker,
-  children,
-}: {
-  ticker: string;
-  children: React.ReactNode;
-}) {
-  return <ProvenanceSurface ticker={ticker}>{children}</ProvenanceSurface>;
+export function ProvenanceScope({ ticker }: { ticker: string }) {
+  return <ProvenanceSurface ticker={ticker} />;
 }
 
 /**

@@ -20,7 +20,7 @@
 
 const BASE = process.argv[2] ?? "http://localhost:3000";
 const TICKERS = ["AAPL", "MSFT", "AMZN", "ANET", "AAOI", "ETS", "COST"];
-const ROUTES = ["", "/financials", "/ratios", "/valuation", "/charts", "/filings"];
+const ROUTES = ["", "/financials", "/ratios", "/capital", "/valuation", "/charts", "/filings"];
 
 const kb = (bytes: number) => (bytes / 1024).toFixed(1);
 
