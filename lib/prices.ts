@@ -1,8 +1,9 @@
 import { ONE_DAY, readCache, readCacheStale, writeCache } from "@/lib/cache";
+import type { SplitEvent } from "@/lib/corporate-actions";
 import type { PriceHistory, PricePoint } from "@/lib/types";
 
 /**
- * End-of-day price history.
+ * End-of-day price history and corporate actions.
  *
  * Prices are the one thing SEC filings don't provide, and every free source with
  * a formal API requires registration. This uses Yahoo's public chart endpoint,
@@ -10,8 +11,11 @@ import type { PriceHistory, PricePoint } from "@/lib/types";
  * as strictly supplementary: every caller must still render if it returns null,
  * and swapping in a keyed provider means changing only `fetchPrices` below.
  *
- * The series uses adjusted closes so splits don't put false cliffs in a ten-year
- * chart (Apple 4:1 in 2020, NVIDIA 10:1 in 2024).
+ * The series arrives already adjusted for splits and dividends. Verified
+ * empirically: on the day before Apple's 4-for-1 the raw and adjusted closes
+ * differ by 3%, not 4x. Applying our own split factor to prices would therefore
+ * double-adjust them, so the adjustment layer never touches this series — it
+ * only restates SEC-reported per-share figures, which are as-filed.
  */
 const SOURCE = "Yahoo Finance (end of day, split-adjusted)";
 
@@ -24,17 +28,25 @@ interface YahooChart {
         quote?: Array<{ close?: Array<number | null>; volume?: Array<number | null> }>;
         adjclose?: Array<{ adjclose?: Array<number | null> }>;
       };
+      events?: {
+        splits?: Record<
+          string,
+          { date: number; numerator: number; denominator: number; splitRatio?: string }
+        >;
+      };
     }>;
     error?: unknown;
   };
 }
 
-async function fetchPrices(symbol: string): Promise<{ points: PricePoint[]; latest: number | null } | null> {
+async function fetchPrices(
+  symbol: string,
+): Promise<{ points: PricePoint[]; latest: number | null; splits: SplitEvent[] } | null> {
   // SEC lists class shares with a dot (BRK.B); Yahoo expects a hyphen (BRK-B).
   const yahooSymbol = symbol.replace(/\./g, "-");
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
     yahooSymbol,
-  )}?range=10y&interval=1d`;
+  )}?range=10y&interval=1d&events=split`;
 
   let payload: YahooChart;
   try {
@@ -76,9 +88,23 @@ async function fetchPrices(symbol: string): Promise<{ points: PricePoint[]; late
   }
   if (!points.length) return null;
 
+  // Split events come from the same request as the prices — no second provider
+  // is introduced for corporate actions.
+  const splits: SplitEvent[] = Object.values(result.events?.splits ?? {})
+    .filter((s) => s.numerator > 0 && s.denominator > 0)
+    .map((s) => ({
+      date: new Date(s.date * 1000).toISOString().slice(0, 10),
+      numerator: s.numerator,
+      denominator: s.denominator,
+      factor: s.numerator / s.denominator,
+      source: SOURCE,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
   return {
     points,
     latest: result.meta?.regularMarketPrice ?? points.at(-1)?.close ?? null,
+    splits,
   };
 }
 
@@ -90,7 +116,7 @@ export async function getPriceHistory(ticker: string): Promise<PriceHistory | nu
   const fetched = await fetchPrices(symbol);
   if (!fetched) return readCacheStale<PriceHistory>("prices", symbol);
 
-  const { points, latest } = fetched;
+  const { points, latest, splits } = fetched;
   const yearAgoDate = new Date(Date.now() - 365 * ONE_DAY).toISOString().slice(0, 10);
   const yearAgo = points.find((p) => p.date >= yearAgoDate)?.close ?? null;
 
@@ -99,6 +125,7 @@ export async function getPriceHistory(ticker: string): Promise<PriceHistory | nu
     points,
     latest,
     asOf: points.at(-1)?.date ?? null,
+    splits,
     change1y: latest !== null && yearAgo ? latest / yearAgo - 1 : null,
     source: SOURCE,
     fetchedAt: new Date().toISOString(),

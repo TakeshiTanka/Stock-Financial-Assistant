@@ -1,13 +1,19 @@
 import type { SeriesUnit } from "@/lib/chart-theme";
+import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
 import { METRICS, computeMetricSeries, type MetricFormat } from "@/lib/metrics";
 import { CONCEPTS } from "@/lib/sec/concepts";
-import type { Financials } from "@/lib/types";
+import type { Financials, LineItemKey } from "@/lib/types";
 
 export interface CatalogEntry {
   key: string;
   label: string;
   group: string;
   unit: SeriesUnit;
+  /**
+   * Set when the series has been restated onto the current share basis. Charts
+   * disclose this so a reader knows the figures differ from the filings.
+   */
+  splitAdjusted?: boolean;
   /** Values aligned to `annualPeriods`, oldest first. */
   annual: Array<number | null>;
   /** Values aligned to `quarterlyPeriods`, oldest first. */
@@ -40,7 +46,10 @@ function unitForMetric(format: MetricFormat): SeriesUnit {
  * metrics are chosen the same way and carry the unit that determines which of
  * them may legitimately share an axis.
  */
-export function buildSeriesCatalog(financials: Financials): SeriesCatalog {
+export function buildSeriesCatalog(
+  financials: Financials,
+  splits: SplitEvent[] | null = null,
+): SeriesCatalog {
   const annualPeriods = financials.annual.map((p) => p.key);
   const quarterlyPeriods = financials.quarterly.map((p) => p.key);
   const entries: CatalogEntry[] = [];
@@ -62,6 +71,53 @@ export function buildSeriesCatalog(financials: Financials): SeriesCatalog {
       annual,
       quarterly,
     });
+  }
+
+  // Per-share and share-count series are restated onto the current share basis.
+  // A raw series spanning a split is not a series at all — NVIDIA's reported
+  // diluted count steps 0.63B, 2.54B, 24.80B across two splits — so charts get
+  // the analytical view while the statements keep the filings as-reported.
+  if (splits !== null && splits.length > 0) {
+    const perShareItems: Array<[LineItemKey, string]> = [
+      ["epsDiluted", "EPS (Diluted)"],
+      ["epsBasic", "EPS (Basic)"],
+    ];
+    const shareCountItems: Array<[LineItemKey, string]> = [
+      ["sharesDiluted", "Weighted Avg Shares (Diluted)"],
+      ["sharesBasic", "Weighted Avg Shares (Basic)"],
+      ["sharesOutstanding", "Shares Outstanding"],
+    ];
+
+    const restate = (
+      items: Array<[LineItemKey, string]>,
+      adjust: typeof adjustPerShare,
+      unit: SeriesUnit,
+    ) => {
+      for (const [key, label] of items) {
+        const series = financials.facts[key];
+        if (!series) continue;
+
+        const at = (periods: typeof financials.annual, prefix: string) =>
+          periods.map((p) => adjust(series[`${prefix}${p.key}`]?.value ?? null, splits, p.end).adjusted);
+
+        const annual = at(financials.annual, "");
+        const quarterly = at(financials.quarterly, "Q:");
+        if (annual.every((v) => v === null) && quarterly.every((v) => v === null)) continue;
+
+        entries.push({
+          key: `adjusted:${key}`,
+          label: `${label}, split adjusted`,
+          group: "Split Adjusted",
+          unit,
+          splitAdjusted: true,
+          annual,
+          quarterly,
+        });
+      }
+    };
+
+    restate(perShareItems, adjustPerShare, "perShare");
+    restate(shareCountItems, adjustShareCount, "ratio");
   }
 
   for (const metric of METRICS) {
@@ -87,6 +143,7 @@ export function buildSeriesCatalog(financials: Financials): SeriesCatalog {
 }
 
 export const CATALOG_GROUP_ORDER = [
+  "Split Adjusted",
   "Income Statement",
   "Balance Sheet",
   "Cash Flow",

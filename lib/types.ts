@@ -1,5 +1,7 @@
 /** Shared domain types for the research platform. */
 
+import type { SplitEvent } from "@/lib/corporate-actions";
+
 export type PeriodType = "annual" | "quarterly";
 
 /** A single normalized fiscal period of financial data. */
@@ -123,6 +125,13 @@ export interface PriceHistory {
   asOf: string | null;
   /** Percent change over the trailing window, as a fraction. */
   change1y: number | null;
+  /**
+   * Splits reported by the price source, oldest first.
+   *
+   * Null means the split history could not be retrieved — distinct from an
+   * empty array, which is a positive finding that the company has never split.
+   */
+  splits: SplitEvent[] | null;
   source: string;
   fetchedAt: string;
 }
