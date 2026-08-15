@@ -15,16 +15,76 @@ export interface MetricDef {
 export interface MetricContext {
   get: (key: LineItemKey) => number | null;
   prev: (key: LineItemKey) => number | null;
+  /**
+   * Whether this filer reports debt anywhere in its annual filings.
+   *
+   * A single period cannot distinguish "no debt line" from "debt not tagged in
+   * this filing", so the evidence has to come from the company as a whole. This
+   * is the same test `lib/balance-sheet.ts` applies, shared so the historical
+   * series and the point-in-time snapshot cannot disagree.
+   */
+  filerReportsDebt: boolean;
+}
+
+/**
+ * Canonical debt and net debt for one period.
+ *
+ * The single formula both the ratio series and the balance-sheet snapshot use.
+ * Two implementations previously disagreed: the snapshot treated an untagged
+ * debt line on a complete balance sheet as an affirmative zero, while the ratio
+ * returned null, so Arista showed net cash in its DCF and "—" on Overview.
+ */
+export function resolveNetDebt(ctx: MetricContext): {
+  totalDebt: number | null;
+  cash: number | null;
+  netDebt: number | null;
+  status: "reported" | "knownZero" | "missing";
+} {
+  const shortTermDebt = ctx.get("shortTermDebt");
+  const longTermDebt = ctx.get("longTermDebt");
+  const reported =
+    shortTermDebt === null && longTermDebt === null
+      ? null
+      : (shortTermDebt ?? 0) + (longTermDebt ?? 0);
+
+  const balanceSheetComplete =
+    ctx.get("totalAssets") !== null && ctx.get("totalLiabilities") !== null;
+  const knownZero = reported === null && !ctx.filerReportsDebt && balanceSheetComplete;
+
+  const totalDebt = reported !== null ? reported : knownZero ? 0 : null;
+  const status = reported !== null ? "reported" : knownZero ? "knownZero" : "missing";
+
+  const cashAndEquivalents = ctx.get("cashAndEquivalents");
+  const shortTermInvestments = ctx.get("shortTermInvestments");
+  // Cash is required, not optional. Defaulting an unknown balance to zero
+  // overstated net debt by the entire cash position with nothing on screen to
+  // say the figure was built on a guess.
+  const cash =
+    cashAndEquivalents === null && shortTermInvestments === null
+      ? null
+      : (cashAndEquivalents ?? 0) + (shortTermInvestments ?? 0);
+
+  return {
+    totalDebt,
+    cash,
+    netDebt: totalDebt === null || cash === null ? null : totalDebt - cash,
+    status,
+  };
+}
+
+/**
+ * Whether the filer reports debt in any period it has filed.
+ *
+ * Annual filings tag far more completely than interim ones, so absence in a
+ * single period is not evidence of a debt-free balance sheet.
+ */
+export function filerReportsDebt(facts: FactTable): boolean {
+  return Boolean(facts.shortTermDebt || facts.longTermDebt);
 }
 
 const div = (a: number | null, b: number | null): number | null => {
   if (a === null || b === null || b === 0) return null;
   return a / b;
-};
-
-const sum = (...values: Array<number | null>): number | null => {
-  const present = values.filter((v): v is number => v !== null);
-  return present.length ? present.reduce((a, b) => a + b, 0) : null;
 };
 
 /** Growth is only meaningful off a positive base — a swing from a loss is not a percentage. */
@@ -148,7 +208,8 @@ export const METRICS: MetricDef[] = [
     group: "Returns",
     format: "percent",
     description: "After-tax operating profit ÷ (total debt + equity)",
-    compute: ({ get }) => {
+    compute: (ctx) => {
+      const { get } = ctx;
       const operating = get("operatingIncome");
       const equity = get("totalEquity");
       if (operating === null || equity === null || equity <= 0) return null;
@@ -158,18 +219,13 @@ export const METRICS: MetricDef[] = [
       // unusable (loss years produce meaningless or negative rates).
       const rate = taxRate !== null && taxRate >= 0 && taxRate < 0.6 ? taxRate : 0.21;
 
-      const shortTermDebt = get("shortTermDebt");
-      const longTermDebt = get("longTermDebt");
+      // Invested capital uses the canonical debt resolution, so a filer whose
+      // debt is untagged is refused rather than silently given a smaller
+      // denominator and an inflated return.
+      const { totalDebt } = resolveNetDebt(ctx);
+      if (totalDebt === null) return null;
 
-      // Summing only the components that happen to be present silently shrinks
-      // invested capital and inflates the return — Snowflake reported neither
-      // debt tag, leaving equity alone as the denominator. Absent debt is only
-      // read as zero debt when the balance sheet is otherwise complete, which is
-      // evidence the filer has no debt line rather than an untagged one.
-      const balanceSheetComplete = get("totalAssets") !== null && get("totalLiabilities") !== null;
-      if (shortTermDebt === null && longTermDebt === null && !balanceSheetComplete) return null;
-
-      const invested = (shortTermDebt ?? 0) + (longTermDebt ?? 0) + equity;
+      const invested = totalDebt + equity;
       return div(operating * (1 - rate), invested);
     },
   },
@@ -197,7 +253,7 @@ export const METRICS: MetricDef[] = [
     group: "Liquidity & Leverage",
     format: "ratio",
     description: "Total debt ÷ shareholders' equity",
-    compute: ({ get }) => div(sum(get("shortTermDebt"), get("longTermDebt")), get("totalEquity")),
+    compute: (ctx) => div(resolveNetDebt(ctx).totalDebt, ctx.get("totalEquity")),
   },
   {
     key: "netDebt",
@@ -205,12 +261,7 @@ export const METRICS: MetricDef[] = [
     group: "Liquidity & Leverage",
     format: "currency",
     description: "Total debt less cash and short-term investments",
-    compute: ({ get }) => {
-      const debt = sum(get("shortTermDebt"), get("longTermDebt"));
-      if (debt === null) return null;
-      const liquid = sum(get("cashAndEquivalents"), get("shortTermInvestments")) ?? 0;
-      return debt - liquid;
-    },
+    compute: (ctx) => resolveNetDebt(ctx).netDebt,
   },
   {
     key: "interestCoverage",
@@ -330,6 +381,7 @@ export function computeMetricSeries(
     const ctx: MetricContext = {
       get: (lineItem) => facts[lineItem]?.[key]?.value ?? null,
       prev: (lineItem) => (previousKey ? facts[lineItem]?.[previousKey]?.value ?? null : null),
+      filerReportsDebt: filerReportsDebt(facts),
     };
     try {
       const value = metric.compute(ctx);
@@ -379,6 +431,7 @@ export function computeMetricWithLineage(
   const ctx: MetricContext = {
     get: (lineItem) => record(lineItem, periodKey),
     prev: (lineItem) => (previousKey ? record(lineItem, previousKey) : null),
+    filerReportsDebt: filerReportsDebt(facts),
   };
 
   let value: number | null = null;

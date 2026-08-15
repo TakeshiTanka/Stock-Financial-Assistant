@@ -18,7 +18,8 @@ export const revalidate = 3600;
 
 export default async function OverviewPage({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
-  const { financials, prices, marketCap, enterpriseValue } = await loadCompanyOrNotFound(ticker);
+  const { financials, prices, marketCap, enterpriseValue, balanceSheet } =
+    await loadCompanyOrNotFound(ticker);
 
   const annualKeys = financials.annual.map((p) => p.key);
   const recent = annualKeys.slice(-10);
@@ -78,7 +79,16 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
       value: revenueCagr.value === null ? "—" : formatPercent(revenueCagr.value),
     },
     { label: "Enterprise Value", value: formatCurrency(enterpriseValue) },
-    { label: "Net Debt", value: formatMetric(metricValue("netDebt"), "currency") },
+    {
+      // The same canonical figure the DCF bridges with, rather than a second
+      // per-year calculation that disagreed for debt-free filers.
+      label: balanceSheet && (balanceSheet.netDebt ?? 0) < 0 ? "Net Cash" : "Net Debt",
+      value: formatCurrency(
+        balanceSheet?.netDebt === null || balanceSheet?.netDebt === undefined
+          ? null
+          : Math.abs(balanceSheet.netDebt),
+      ),
+    },
   ];
 
   return (

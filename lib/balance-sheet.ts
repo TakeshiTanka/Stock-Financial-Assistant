@@ -1,3 +1,4 @@
+import { resolveNetDebt } from "@/lib/metrics";
 import type { Financials, LineItemKey, Period } from "@/lib/types";
 
 /**
@@ -97,28 +98,11 @@ function readAt(
   const shortTermDebt = get("shortTermDebt");
   const longTermDebt = get("longTermDebt");
 
-  // A component absent from the filing is not a component equal to zero. Debt
-  // and cash each collapse to null only when neither of their parts is reported;
-  // a filer with long-term debt and no short-term line genuinely has none.
-  const reportedDebt =
-    shortTermDebt === null && longTermDebt === null ? null : (shortTermDebt ?? 0) + (longTermDebt ?? 0);
-
-  // A company that reports no debt in any annual filing, on an otherwise
-  // complete balance sheet, has no debt — it does not have unknown debt.
-  // Treating that as missing blocked the equity bridge for debt-free issuers
-  // even though their net debt is simply the negative of their cash.
-  const debtIsKnownZero =
-    reportedDebt === null &&
-    !filerReportsDebt &&
-    get("totalAssets") !== null &&
-    get("totalLiabilities") !== null;
-
-  const totalDebt = reportedDebt !== null ? reportedDebt : debtIsKnownZero ? 0 : null;
-  const debtStatus: BalanceSheetSnapshot["debtStatus"] =
-    reportedDebt !== null ? "reported" : debtIsKnownZero ? "knownZero" : "missing";
-
-  const cashAndInvestments =
-    cash === null && shortTermInvestments === null ? null : (cash ?? 0) + (shortTermInvestments ?? 0);
+  // One shared formula with the ratio series, so a company can never show net
+  // cash in its valuation and a dash on its overview.
+  const resolved = resolveNetDebt({ get, prev: () => null, filerReportsDebt });
+  const { totalDebt, cash: cashAndInvestments } = resolved;
+  const debtStatus = resolved.status;
 
   return {
     debtStatus,
@@ -138,7 +122,7 @@ function readAt(
     sharesOutstanding: get("sharesOutstanding"),
     totalDebt,
     cashAndInvestments,
-    netDebt: totalDebt === null || cashAndInvestments === null ? null : totalDebt - cashAndInvestments,
+    netDebt: resolved.netDebt,
   };
 }
 
