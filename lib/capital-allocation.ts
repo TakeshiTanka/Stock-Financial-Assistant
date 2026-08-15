@@ -17,9 +17,9 @@
  *     share. A declared dividend is a liability, not an outflow.
  *   - Acquisitions are business combinations, not purchases of securities. A
  *     company parking cash in treasuries is not acquiring anything.
- *   - Debt issuance and repayment resolve by tag priority rather than by
- *     summing every matching tag, so a filer that reports both an aggregate and
- *     its components is not counted twice.
+ *   - Debt issuance and repayment combine two disjoint maturity buckets and
+ *     fall back to a whole-debt aggregate only when neither reports, so a
+ *     filer publishing both is never counted twice.
  *
  * A missing figure stays missing. None of these lines is defaulted to zero:
  * a company that reports no buyback line may have bought nothing back or may
@@ -118,8 +118,10 @@ export const CAPITAL_USE_DESCRIPTIONS: Record<CapitalUse, string> = {
   dividends: "Cash dividends actually paid, not dividends declared.",
   acquisitions:
     "Cash paid for business combinations, net of cash acquired where the filer reports it that way. Excludes purchases of securities and other investments.",
-  debtIssued: "Proceeds from issuing debt, taken from the most aggregate tag the filer reports.",
-  debtRepaid: "Cash used to repay debt, taken from the most aggregate tag the filer reports.",
+  debtIssued:
+    "Proceeds from issuing debt. Long-term and short-term borrowings are added together; a whole-debt aggregate is used only when the filer reports neither separately.",
+  debtRepaid:
+    "Cash used to repay debt. Long-term and short-term repayments are added together; a whole-debt aggregate is used only when the filer reports neither separately.",
 };
 
 /** One fiscal year of capital allocation. */
@@ -166,6 +168,18 @@ export interface CapitalAllocation {
   marketCapAsOf: string | null;
   /** Uses for which no year reported a figure, so the UI can say why a row is absent. */
   unreported: CapitalUse[];
+}
+
+/**
+ * The single line item a use was read from, or null when it is composed.
+ *
+ * Exported so the UI can offer a source link for the traceable rows without
+ * restating this mapping. The two debt rows return null: each combines a
+ * long-term and a short-term line, and pointing at whichever happens to be
+ * larger would misattribute the figure.
+ */
+export function sourceLineItem(use: CapitalUse): LineItemKey | null {
+  return SOURCE[use] ?? null;
 }
 
 function readAt(facts: FactTable, key: LineItemKey, periodKey: string): number | null {

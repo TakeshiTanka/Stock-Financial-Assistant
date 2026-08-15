@@ -1,5 +1,5 @@
 import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
-import type { FactTable, FactValue, Financials, LineItemKey, Period } from "@/lib/types";
+import type { FactTable, FactValue, LineItemKey, Period } from "@/lib/types";
 
 export type MetricFormat = "percent" | "ratio" | "currency" | "perShare" | "multiple";
 
@@ -27,13 +27,13 @@ export interface SplitBasis {
 }
 
 /**
- * A share basis built from a company's own periods.
+ * A split basis built from a company's own periods.
  *
  * Keys are stored exactly as the fact table uses them — bare for annual,
  * `Q:`-prefixed for quarterly — so a metric series over either basis resolves
  * its reporting dates without the caller reformatting keys.
  */
-export function shareBasisFor(
+export function shareBasisOf(
   periods: { annual: Period[]; quarterly: Period[] },
   splits: SplitEvent[] | null,
 ): SplitBasis {
@@ -41,11 +41,6 @@ export function shareBasisFor(
   for (const period of periods.annual) ends.set(period.key, period.end);
   for (const period of periods.quarterly) ends.set(`Q:${period.key}`, period.end);
   return { splits, endOf: (key) => ends.get(key) ?? null };
-}
-
-/** Convenience wrapper for the common case of a loaded company. */
-export function shareBasisOf(financials: Financials, splits: SplitEvent[] | null): SplitBasis {
-  return shareBasisFor(financials, splits);
 }
 
 /**

@@ -10,12 +10,11 @@ import {
   buildBuybackHistory,
   buildCapitalAllocation,
   buildShareCountHistory,
-  type CapitalUse,
+  sourceLineItem,
 } from "@/lib/capital-allocation";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatCompact, formatCurrency, formatDate, formatPercent } from "@/lib/format";
 import { cagr } from "@/lib/metrics";
-import type { LineItemKey } from "@/lib/types";
 
 /**
  * Serve this route from the host's cache for an hour before regenerating.
@@ -27,21 +26,6 @@ import type { LineItemKey } from "@/lib/types";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
-
-/**
- * Capital-allocation rows that resolve to a single canonical line item, and so
- * can be traced to one filing figure.
- *
- * The two debt rows are absent because each combines a long-term and a
- * short-term line; they render without a source link rather than pointing at
- * whichever component happens to be larger.
- */
-const TRACEABLE: Partial<Record<CapitalUse, LineItemKey>> = {
-  capex: "capex",
-  buybacks: "buybacks",
-  dividends: "dividendsPaid",
-  acquisitions: "acquisitions",
-};
 
 export default async function CapitalPage({
   params,
@@ -98,7 +82,7 @@ export default async function CapitalPage({
                 <Header periods={allocation.years} />
                 <tbody>
                   {shown.map((use) => {
-                    const lineItem = TRACEABLE[use];
+                    const lineItem = sourceLineItem(use);
                     return (
                       <tr
                         key={use}

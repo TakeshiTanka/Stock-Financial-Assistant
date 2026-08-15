@@ -20,7 +20,7 @@ import { ProvenanceSurface } from "@/components/provenance/ProvenanceSurface";
 import { QUALITY_MARKS, type QualityStatus } from "@/lib/provenance";
 
 /** What a table's cells resolve to when opened. */
-export type CellKind = "item" | "metric";
+type CellKind = "item" | "metric";
 
 /**
  * One value cell.
