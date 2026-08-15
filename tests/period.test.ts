@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { latestBalanceSheet } from "../lib/balance-sheet";
 import { classifyFact, fiscalCalendar } from "../lib/sec/period";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
 
@@ -179,5 +180,77 @@ describe("annual series integrity", () => {
         `${ticker}: no revenue for latest annual period ${latest.key} (${latest.end})`,
       );
     }
+  });
+});
+
+describe("capital structure resolution", () => {
+  // Rebuilt from fixtures so these run offline alongside the rest.
+  const snapshotOf = (ticker: string) => {
+    const fin = load(ticker);
+    return latestBalanceSheet({
+      ...fin,
+      profile: { cik: "0", ticker, name: ticker },
+      fetchedAt: "",
+    } as never);
+  };
+
+  it("dates cash and debt independently when a filing omits the debt breakdown", () => {
+    // Interim filings tag fewer concepts. Discarding the fresh snapshot to find
+    // debt cost months of cash accuracy; carrying debt forward keeps both, each
+    // with its own reporting date.
+    for (const ticker of ["AAPL", "TGT", "COST"]) {
+      const snap = snapshotOf(ticker);
+      if (!snap) continue;
+      assert.ok(snap.asOf, `${ticker} should resolve a balance sheet date`);
+      assert.ok(snap.debtAsOf, `${ticker} should record a debt date`);
+      // The debt date can never be newer than the snapshot it was carried into.
+      assert.ok(
+        Date.parse(snap.debtAsOf) <= Date.parse(snap.asOf),
+        `${ticker}: debt dated ${snap.debtAsOf} is after the snapshot ${snap.asOf}`,
+      );
+    }
+  });
+
+  it("computes net debt as negative cash for a debt-free filer", () => {
+    // A company that reports no debt anywhere does not have unknown debt. Its
+    // net debt is simply the negative of its cash, and refusing to compute that
+    // blocked the valuation of debt-free issuers entirely.
+    const fin = load("AAPL");
+    const debtFree = {
+      ...fin,
+      facts: { ...fin.facts, shortTermDebt: undefined, longTermDebt: undefined },
+      profile: { cik: "0", ticker: "TEST", name: "Debt-free Co" },
+      fetchedAt: "",
+    };
+    const snap = latestBalanceSheet(debtFree as never);
+
+    assert.ok(snap, "expected a snapshot");
+    assert.equal(snap!.debtStatus, "knownZero");
+    assert.equal(snap!.totalDebt, 0);
+    assert.equal(snap!.netDebt, -(snap!.cashAndInvestments ?? 0));
+    assert.ok((snap!.netDebt ?? 0) < 0, "a debt-free company with cash is net cash");
+  });
+
+  it("still reports missing when debt genuinely cannot be established", () => {
+    // Strip the evidence a zero determination relies on: with no assets or
+    // liabilities reported either, absence is ignorance, not a finding.
+    const fin = load("AAPL");
+    const opaque = {
+      ...fin,
+      facts: {
+        ...fin.facts,
+        shortTermDebt: undefined,
+        longTermDebt: undefined,
+        totalAssets: undefined,
+        totalLiabilities: undefined,
+      },
+      profile: { cik: "0", ticker: "TEST", name: "Opaque Co" },
+      fetchedAt: "",
+    };
+    const snap = latestBalanceSheet(opaque as never);
+    assert.ok(snap);
+    assert.equal(snap!.debtStatus, "missing");
+    assert.equal(snap!.totalDebt, null);
+    assert.equal(snap!.netDebt, null);
   });
 });

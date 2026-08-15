@@ -31,6 +31,23 @@ export interface BalanceSheetSnapshot {
   sharesOutstanding: number | null;
   /** Total debt, or null when neither debt component is reported. */
   totalDebt: number | null;
+  /**
+   * How `totalDebt` was established.
+   *
+   * `knownZero` means the filer reports no debt anywhere in its annual filings
+   * and its balance sheet is otherwise complete — an affirmative finding of no
+   * debt, not an absence of data. Distinguished from `missing` so the equity
+   * bridge can proceed for a debt-free company while still refusing to guess
+   * when debt is genuinely unresolved.
+   */
+  debtStatus: "reported" | "knownZero" | "missing";
+  /**
+   * Reporting date the debt figures came from. Equals `asOf` unless debt had to
+   * be carried forward from an earlier filing that reported it.
+   */
+  debtAsOf: string;
+  /** Form the debt figures came from. */
+  debtForm: string;
   /** Cash plus short-term investments, or null when neither is reported. */
   cashAndInvestments: number | null;
   /** Total debt less cash. Negative means net cash. Null when either side is unknown. */
@@ -56,21 +73,12 @@ const REQUIRED: LineItemKey[] = ["totalEquity"];
  * (assets and liabilities both reported), an absent debt line is evidence of no
  * debt rather than of missing data.
  */
-function carriesCapitalStructure(
-  get: (key: LineItemKey) => number | null,
-  filerReportsDebt: boolean,
-): boolean {
-  const hasCash = get("cashAndEquivalents") !== null || get("shortTermInvestments") !== null;
-  if (!hasCash) return false;
-
-  const hasDebt = get("shortTermDebt") !== null || get("longTermDebt") !== null;
-  if (hasDebt) return true;
-
-  // Absent debt means no debt only for a filer that reports none annually.
-  // Caterpillar and Target both tag debt in the 10-K and omit it from the 10-Q
-  // while still reporting total assets and liabilities, so completeness of the
-  // balance sheet is not evidence either way — the annual filings are.
-  return !filerReportsDebt;
+function carriesCapitalStructure(get: (key: LineItemKey) => number | null): boolean {
+  // Only cash is required to anchor the snapshot. Debt is resolved separately,
+  // either as an affirmative zero for a debt-free filer or by carrying the last
+  // reported balance forward with its own date, so a filing that omits the debt
+  // breakdown no longer disqualifies its fresher cash and equity.
+  return get("cashAndEquivalents") !== null || get("shortTermInvestments") !== null;
 }
 
 function readAt(
@@ -82,7 +90,7 @@ function readAt(
   const get = (key: LineItemKey) => financials.facts[key]?.[`${prefix}${period.key}`]?.value ?? null;
 
   if (REQUIRED.some((key) => get(key) === null)) return null;
-  if (!carriesCapitalStructure(get, filerReportsDebt)) return null;
+  if (!carriesCapitalStructure(get)) return null;
 
   const cash = get("cashAndEquivalents");
   const shortTermInvestments = get("shortTermInvestments");
@@ -92,12 +100,30 @@ function readAt(
   // A component absent from the filing is not a component equal to zero. Debt
   // and cash each collapse to null only when neither of their parts is reported;
   // a filer with long-term debt and no short-term line genuinely has none.
-  const totalDebt =
+  const reportedDebt =
     shortTermDebt === null && longTermDebt === null ? null : (shortTermDebt ?? 0) + (longTermDebt ?? 0);
+
+  // A company that reports no debt in any annual filing, on an otherwise
+  // complete balance sheet, has no debt — it does not have unknown debt.
+  // Treating that as missing blocked the equity bridge for debt-free issuers
+  // even though their net debt is simply the negative of their cash.
+  const debtIsKnownZero =
+    reportedDebt === null &&
+    !filerReportsDebt &&
+    get("totalAssets") !== null &&
+    get("totalLiabilities") !== null;
+
+  const totalDebt = reportedDebt !== null ? reportedDebt : debtIsKnownZero ? 0 : null;
+  const debtStatus: BalanceSheetSnapshot["debtStatus"] =
+    reportedDebt !== null ? "reported" : debtIsKnownZero ? "knownZero" : "missing";
+
   const cashAndInvestments =
     cash === null && shortTermInvestments === null ? null : (cash ?? 0) + (shortTermInvestments ?? 0);
 
   return {
+    debtStatus,
+    debtAsOf: period.end,
+    debtForm: financials.facts.totalEquity?.[`${prefix}${period.key}`]?.form ?? (prefix ? "10-Q" : "10-K"),
     periodKey: period.key,
     asOf: period.end,
     form: financials.facts.totalEquity?.[`${prefix}${period.key}`]?.form ?? (prefix ? "10-Q" : "10-K"),
@@ -122,7 +148,31 @@ function readAt(
  * Returns null only when no period carries even shareholders' equity, which in
  * practice means the filer has no usable balance sheet at all.
  */
+/** Every reporting date, newest first, paired with its fact-key prefix. */
+function periodsNewestFirst(financials: Financials): Array<{ period: Period; prefix: string }> {
+  return [
+    ...financials.quarterly.map((period) => ({ period, prefix: "Q:" })),
+    ...financials.annual.map((period) => ({ period, prefix: "" })),
+  ].sort((a, b) => Date.parse(b.period.end) - Date.parse(a.period.end));
+}
+
+/**
+ * The most recent usable balance sheet.
+ *
+ * Cash and debt are resolved independently, because their availability differs
+ * and a single all-or-nothing snapshot serves neither case well. Caterpillar
+ * reports debt only in its 10-K while its 10-Q carries fresher cash; Elite
+ * Express repaid its loans, so its newest quarter has no debt line at all but
+ * holds cash seventy times larger than the prior quarter. Insisting on one
+ * period forced a choice between stale cash and absent debt.
+ *
+ * Each component therefore carries its own reporting date, and the snapshot
+ * records whether they came from the same filing so the UI can disclose a gap
+ * rather than implying figures coexisted on one balance sheet.
+ */
 export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot | null {
+  const candidates = periodsNewestFirst(financials);
+
   // Whether this filer carries debt at all, judged from its annual filings,
   // which tag far more completely than interim ones.
   const filerReportsDebt = financials.annual.slice(-3).some(
@@ -131,15 +181,42 @@ export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot
       financials.facts.longTermDebt?.[p.key] !== undefined,
   );
 
-  for (const period of [...financials.quarterly].reverse()) {
-    const snapshot = readAt(financials, period, "Q:", filerReportsDebt);
-    if (snapshot) return snapshot;
+  // The primary snapshot is the newest date carrying equity and cash.
+  let base: BalanceSheetSnapshot | null = null;
+  for (const { period, prefix } of candidates) {
+    const snapshot = readAt(financials, period, prefix, filerReportsDebt);
+    if (snapshot) {
+      base = snapshot;
+      break;
+    }
   }
-  for (const period of [...financials.annual].reverse()) {
-    const snapshot = readAt(financials, period, "", filerReportsDebt);
-    if (snapshot) return snapshot;
+  if (!base) return null;
+  if (base.debtStatus !== "missing") return base;
+
+  // Debt was not determinable at that date. Rather than discarding the fresh
+  // snapshot, carry the most recently reported debt forward and disclose its
+  // own date — an older debt balance against current cash is far closer to the
+  // truth than months-old cash, and both dates are shown.
+  for (const { period, prefix } of candidates) {
+    const key = `${prefix}${period.key}`;
+    const shortTerm = financials.facts.shortTermDebt?.[key]?.value ?? null;
+    const longTerm = financials.facts.longTermDebt?.[key]?.value ?? null;
+    if (shortTerm === null && longTerm === null) continue;
+
+    const totalDebt = (shortTerm ?? 0) + (longTerm ?? 0);
+    return {
+      ...base,
+      shortTermDebt: shortTerm,
+      longTermDebt: longTerm,
+      totalDebt,
+      debtStatus: "reported",
+      debtAsOf: period.end,
+      debtForm: period.fiscalPeriod === "FY" ? "10-K" : "10-Q",
+      netDebt: base.cashAndInvestments === null ? null : totalDebt - base.cashAndInvestments,
+    };
   }
-  return null;
+
+  return base;
 }
 
 /** Whole days between a balance-sheet date and a price date. */

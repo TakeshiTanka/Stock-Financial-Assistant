@@ -268,7 +268,17 @@ export const CONCEPTS: ConceptDef[] = [
     kind: "instant",
     taxonomy: "us-gaap",
     depth: 1,
-    tags: ["LongTermDebtCurrent", "ShortTermBorrowings", "DebtCurrent", "CommercialPaper"],
+    // `LoansPayableCurrent` is the current portion of loans payable — short-term
+    // debt by any reading. Bare `LoansPayable` is deliberately excluded: filers
+    // use it for both the total and the noncurrent portion, so mapping it to
+    // long-term debt risks double counting against this line.
+    tags: [
+      "LongTermDebtCurrent",
+      "ShortTermBorrowings",
+      "DebtCurrent",
+      "CommercialPaper",
+      "LoansPayableCurrent",
+    ],
   },
   {
     key: "longTermDebt",
