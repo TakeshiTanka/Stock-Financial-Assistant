@@ -7,7 +7,7 @@
  */
 
 import { formatLineItem, formatMetric } from "@/lib/format";
-import { computeMetricWithLineage, type MetricDef } from "@/lib/metrics";
+import { computeMetricWithLineage, type MetricDef, type SplitBasis } from "@/lib/metrics";
 import { fromFact, type CalculationLineage } from "@/lib/provenance";
 import { CONCEPT_BY_KEY } from "@/lib/sec/concepts";
 import type { FactTable, Period } from "@/lib/types";
@@ -23,13 +23,14 @@ export function buildMetricLineage(
   facts: FactTable,
   period: Period,
   previousPeriod: Period | null,
+  basis: SplitBasis,
   options: { quarterly?: boolean; cik?: string } = {},
 ): CalculationLineage {
   const prefix = options.quarterly ? "Q:" : "";
   const periodKey = `${prefix}${period.key}`;
   const previousKey = previousPeriod ? `${prefix}${previousPeriod.key}` : null;
 
-  const { value, reads } = computeMetricWithLineage(metric, facts, periodKey, previousKey);
+  const { value, reads } = computeMetricWithLineage(metric, facts, periodKey, previousKey, basis);
 
   const labelFor = (key: string) => (key === periodKey ? period : previousPeriod);
 

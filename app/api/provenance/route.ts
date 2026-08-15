@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
+import { loadCompany } from "@/lib/company-data";
 import { buildMetricLineage } from "@/lib/lineage";
-import { METRIC_BY_KEY } from "@/lib/metrics";
+import { METRIC_BY_KEY, shareBasisOf } from "@/lib/metrics";
 import { fromFact } from "@/lib/provenance";
 import { formatLineItem } from "@/lib/format";
-import { getFinancials } from "@/lib/sec/company";
 import { CONCEPT_BY_KEY } from "@/lib/sec/concepts";
 import type { LineItemKey } from "@/lib/types";
 
@@ -32,7 +32,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const financials = await getFinancials(ticker);
+    // The same loader the page used, so a cell's audit trail is computed on
+    // exactly the inputs that produced the number displayed in it — including
+    // the split history behind any share-denominated figure.
+    const { financials, prices } = await loadCompany(ticker);
     const quarterly = period.startsWith("Q:");
     const bareKey = quarterly ? period.slice(2) : period;
     const periods = quarterly ? financials.quarterly : financials.annual;
@@ -53,6 +56,7 @@ export async function GET(request: Request) {
           financials.facts,
           resolved,
           index > 0 ? periods[index - 1] : null,
+          shareBasisOf(financials, prices?.splits ?? null),
           { quarterly, cik: financials.profile.cik },
         ),
       });

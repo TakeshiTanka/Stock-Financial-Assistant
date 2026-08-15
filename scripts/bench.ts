@@ -9,7 +9,7 @@
  */
 import { loadCompany } from "../lib/company-data";
 import { buildMetricLineage } from "../lib/lineage";
-import { METRICS, computeMetricSeries, metricGroups } from "../lib/metrics";
+import { METRICS, computeMetricSeries, metricGroups, shareBasisOf } from "../lib/metrics";
 import { secFetchJson } from "../lib/sec/client";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
 import { lookupTicker } from "../lib/sec/tickers";
@@ -51,13 +51,14 @@ async function main() {
       const [data, loadMs] = await time(() => loadCompany(ticker));
       const fin = data.financials;
       const periods = fin.annual.slice(-10);
+      const basis = shareBasisOf(fin, data.prices?.splits ?? null);
 
       // Ratios page: lineage for every metric in every period.
       const [, ratiosMs] = await time(() =>
         metricGroups().flatMap(({ metrics }) =>
           metrics.map((m) =>
             periods.map((p, i) =>
-              buildMetricLineage(m, fin.facts, p, i > 0 ? periods[i - 1] : null, {
+              buildMetricLineage(m, fin.facts, p, i > 0 ? periods[i - 1] : null, basis, {
                 cik: fin.profile.cik,
               }),
             ),
@@ -67,10 +68,12 @@ async function main() {
 
       // For comparison: the same metrics without lineage.
       const [, plainMs] = await time(() =>
-        METRICS.map((m) => computeMetricSeries(m, fin.facts, periods.map((p) => p.key))),
+        METRICS.map((m) =>
+          computeMetricSeries(m, fin.facts, periods.map((p) => p.key), basis),
+        ),
       );
 
-      const [, studioMs] = await time(() => buildSeriesCatalog(fin));
+      const [, studioMs] = await time(() => buildSeriesCatalog(fin, data.prices?.splits ?? null));
 
       const [dcfBits, dcfMs] = await time(() => {
         const anchor = buildAnchor(data);

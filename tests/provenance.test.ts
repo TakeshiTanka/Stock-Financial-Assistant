@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { buildMetricLineage } from "../lib/lineage";
-import { METRIC_BY_KEY, computeMetricWithLineage } from "../lib/metrics";
+import { METRIC_BY_KEY, UNADJUSTED_BASIS, computeMetricWithLineage } from "../lib/metrics";
 import { fromFact, fromValue, resolveQuality } from "../lib/provenance";
 import { CONCEPT_BY_KEY } from "../lib/sec/concepts";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
@@ -148,7 +148,7 @@ describe("calculation lineage", () => {
     const period = fin.annual.at(-2)!;
     const metric = METRIC_BY_KEY.get("operatingMargin")!;
 
-    const { value, reads } = computeMetricWithLineage(metric, fin.facts, period.key, null);
+    const { value, reads } = computeMetricWithLineage(metric, fin.facts, period.key, null, UNADJUSTED_BASIS);
 
     assert.ok(value !== null);
     const items = reads.map((r) => r.lineItem).sort();
@@ -158,7 +158,7 @@ describe("calculation lineage", () => {
   it("reproduces the metric value from its recorded inputs", () => {
     const fin = load("AAPL");
     const period = fin.annual.at(-2)!;
-    const lineage = buildMetricLineage(METRIC_BY_KEY.get("operatingMargin")!, fin.facts, period, null);
+    const lineage = buildMetricLineage(METRIC_BY_KEY.get("operatingMargin")!, fin.facts, period, null, UNADJUSTED_BASIS);
 
     const income = lineage.inputs.find((i) => i.lineItem === "operatingIncome")!.value!;
     const revenue = lineage.inputs.find((i) => i.lineItem === "revenue")!.value!;
@@ -171,7 +171,7 @@ describe("calculation lineage", () => {
     const fin = load("AAPL");
     const period = fin.annual.at(-2)!;
     const metric = METRIC_BY_KEY.get("roe")!;
-    const lineage = buildMetricLineage(metric, fin.facts, period, null);
+    const lineage = buildMetricLineage(metric, fin.facts, period, null, UNADJUSTED_BASIS);
     assert.equal(lineage.formula, metric.description);
   });
 
@@ -183,6 +183,7 @@ describe("calculation lineage", () => {
       fin.facts,
       periods[1],
       periods[0],
+      UNADJUSTED_BASIS,
     );
 
     assert.equal(lineage.periods.length, 2);
@@ -195,7 +196,7 @@ describe("calculation lineage", () => {
     const period = fin.annual.at(-2)!;
     // Banks report no gross profit. The lineage should say so rather than
     // rendering an empty explanation beside a dash.
-    const lineage = buildMetricLineage(METRIC_BY_KEY.get("grossMargin")!, fin.facts, period, null);
+    const lineage = buildMetricLineage(METRIC_BY_KEY.get("grossMargin")!, fin.facts, period, null, UNADJUSTED_BASIS);
 
     assert.equal(lineage.value, null);
     assert.equal(lineage.formatted, "—");
@@ -209,7 +210,7 @@ describe("calculation lineage", () => {
   it("carries per-input provenance into the lineage", () => {
     const fin = load("AAPL");
     const period = fin.annual.at(-2)!;
-    const lineage = buildMetricLineage(METRIC_BY_KEY.get("netMargin")!, fin.facts, period, null);
+    const lineage = buildMetricLineage(METRIC_BY_KEY.get("netMargin")!, fin.facts, period, null, UNADJUSTED_BASIS);
 
     for (const input of lineage.inputs) {
       assert.ok(input.concept, `${input.metric} should carry an XBRL concept`);
@@ -223,7 +224,7 @@ describe("calculation lineage", () => {
     const period = fin.annual.at(-2)!;
     // Costco's gross profit is only tagged in one year, so most years have none
     // and the margin is unavailable rather than derived on a different basis.
-    const lineage = buildMetricLineage(METRIC_BY_KEY.get("grossMargin")!, fin.facts, period, null);
+    const lineage = buildMetricLineage(METRIC_BY_KEY.get("grossMargin")!, fin.facts, period, null, UNADJUSTED_BASIS);
     if (lineage.value !== null) {
       const gross = lineage.inputs.find((i) => i.lineItem === "grossProfit");
       assert.ok(gross);

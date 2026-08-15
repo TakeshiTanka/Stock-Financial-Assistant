@@ -1,7 +1,7 @@
 import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatMetric } from "@/lib/format";
-import { computeMetricSeries, metricGroups } from "@/lib/metrics";
+import { computeMetricSeries, metricGroups, shareBasisOf } from "@/lib/metrics";
 
 /**
  * Serve this route from the host's cache for an hour before regenerating.
@@ -17,7 +17,8 @@ export const revalidate = 3600;
 
 export default async function RatiosPage({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
-  const { financials } = await loadCompanyOrNotFound(ticker);
+  const { financials, prices } = await loadCompanyOrNotFound(ticker);
+  const basis = shareBasisOf(financials, prices?.splits ?? null);
 
   const periods = financials.annual.slice(-10);
   const periodKeys = periods.map((p) => p.key);
@@ -37,7 +38,7 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
         const rows = metrics
           .map((metric) => ({
             metric,
-            values: computeMetricSeries(metric, financials.facts, periodKeys),
+            values: computeMetricSeries(metric, financials.facts, periodKeys, basis),
           }))
           .filter((row) => row.values.some((v) => v !== null));
 

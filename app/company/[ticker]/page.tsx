@@ -1,7 +1,7 @@
 import { StaticChart } from "@/components/charts/StaticChart";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatCurrency, formatDate, formatMetric, formatPercent } from "@/lib/format";
-import { METRIC_BY_KEY, computeMetricSeries, cagr } from "@/lib/metrics";
+import { METRIC_BY_KEY, computeMetricSeries, cagr, shareBasisOf } from "@/lib/metrics";
 import type { LineItemKey } from "@/lib/types";
 
 /**
@@ -21,6 +21,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
   const { financials, prices, marketCap, enterpriseValue, balanceSheet } =
     await loadCompanyOrNotFound(ticker);
 
+  const basis = shareBasisOf(financials, prices?.splits ?? null);
   const annualKeys = financials.annual.map((p) => p.key);
   const recent = annualKeys.slice(-10);
   const latest = annualKeys.at(-1) ?? "";
@@ -29,7 +30,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
   function metricValue(key: string) {
     const metric = METRIC_BY_KEY.get(key);
     if (!metric) return null;
-    return computeMetricSeries(metric, financials.facts, annualKeys).at(-1) ?? null;
+    return computeMetricSeries(metric, financials.facts, annualKeys, basis).at(-1) ?? null;
   }
 
   const revenueSeries = recent.map((k) => financials.facts.revenue?.[k]?.value ?? null);
@@ -45,7 +46,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
     const metric = METRIC_BY_KEY.get(key)!;
     return {
       name: metric.label,
-      values: computeMetricSeries(metric, financials.facts, recent),
+      values: computeMetricSeries(metric, financials.facts, recent, basis),
       unit: "percent" as const,
     };
   });

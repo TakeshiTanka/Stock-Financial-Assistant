@@ -18,6 +18,7 @@
  * ago, so the resolver states which measure it used and why.
  */
 
+import { adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
 import type { Financials, LineItemKey } from "@/lib/types";
 import type { InputSource } from "@/lib/provenance";
 
@@ -48,6 +49,13 @@ export interface ResolvedShares {
   rationale: string;
   /** Set when the chosen measure is a compromise the user should know about. */
   caveat?: string;
+  /**
+   * Set when the count was restated for a split that post-dates its filing.
+   *
+   * Separate from `caveat`: this is a correction that makes the figure right,
+   * not a compromise that makes it approximate.
+   */
+  splitNote?: string;
 }
 
 const MISSING: ResolvedShares = {
@@ -79,18 +87,49 @@ function read(financials: Financials, key: LineItemKey, period: string) {
  */
 export function resolveValuationShares(
   financials: Financials,
-  options: { latestQuarterKey?: string | null; latestAnnualKey?: string | null } = {},
+  options: {
+    latestQuarterKey?: string | null;
+    latestAnnualKey?: string | null;
+    /**
+     * Split history, so a count filed before a split can be moved onto the
+     * basis the current share price trades on. Null when unavailable, in which
+     * case the reported count stands and the caveat says so.
+     */
+    splits?: SplitEvent[] | null;
+  } = {},
 ): ResolvedShares {
   const quarterly = options.latestQuarterKey ? `Q:${options.latestQuarterKey}` : null;
   const annual = options.latestAnnualKey ?? null;
+  const splits = options.splits ?? null;
+
+  /**
+   * Restate a count onto today's basis.
+   *
+   * Every branch below divides today's equity value by this number, so a split
+   * between the reporting date and now would otherwise produce a per-share
+   * value wrong by the split factor.
+   */
+  const onCurrentBasis = (value: number, asOf: string | null | undefined) => {
+    if (!asOf) return { value, note: undefined as string | undefined };
+    const adjusted = adjustShareCount(value, splits, asOf);
+    return {
+      value: adjusted.adjusted ?? value,
+      note:
+        adjusted.status === "adjusted"
+          ? `Restated onto the current share basis (cumulative split factor ${adjusted.factor}); as filed the count was ${value.toLocaleString("en-US")}.`
+          : undefined,
+    };
+  };
 
   // 1. Cover-page count, newest first across all periods it was reported for.
   for (const period of [quarterly, annual]) {
     if (!period) continue;
     const cover = read(financials, "coverPageShares", period);
     if (cover?.value) {
+      const restated = onCurrentBasis(cover.value, cover.filed ?? cover.end);
       return {
-        value: cover.value,
+        value: restated.value,
+        splitNote: restated.note,
         basis: "coverPageShares",
         source: "reported",
         asOf: cover.filed ?? cover.end ?? null,
@@ -106,8 +145,10 @@ export function resolveValuationShares(
     if (!period) continue;
     const outstanding = read(financials, "sharesOutstanding", period);
     if (outstanding?.value) {
+      const restated = onCurrentBasis(outstanding.value, outstanding.end);
       return {
-        value: outstanding.value,
+        value: restated.value,
+        splitNote: restated.note,
         basis: "periodEndOutstanding",
         source: "reported",
         asOf: outstanding.end ?? null,
@@ -125,8 +166,10 @@ export function resolveValuationShares(
     if (!period) continue;
     const diluted = read(financials, "sharesDiluted", period);
     if (diluted?.value) {
+      const restated = onCurrentBasis(diluted.value, diluted.end);
       return {
-        value: diluted.value,
+        value: restated.value,
+        splitNote: restated.note,
         basis: "weightedAverageDiluted",
         source: "reported",
         asOf: diluted.end ?? null,
@@ -144,8 +187,10 @@ export function resolveValuationShares(
     if (!period) continue;
     const basic = read(financials, "sharesBasic", period);
     if (basic?.value) {
+      const restated = onCurrentBasis(basic.value, basic.end);
       return {
-        value: basic.value,
+        value: restated.value,
+        splitNote: restated.note,
         basis: "weightedAverageBasic",
         source: "reported",
         asOf: basic.end ?? null,

@@ -1,6 +1,6 @@
 import type { SeriesUnit } from "@/lib/chart-theme";
 import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
-import { METRICS, computeMetricSeries, type MetricFormat } from "@/lib/metrics";
+import { METRICS, computeMetricSeries, shareBasisOf, type MetricFormat } from "@/lib/metrics";
 import { CONCEPTS } from "@/lib/sec/concepts";
 import type { Financials, LineItemKey } from "@/lib/types";
 
@@ -53,6 +53,7 @@ export function buildSeriesCatalog(
   const annualPeriods = financials.annual.map((p) => p.key);
   const quarterlyPeriods = financials.quarterly.map((p) => p.key);
   const entries: CatalogEntry[] = [];
+  const basis = shareBasisOf(financials, splits);
 
   for (const concept of CONCEPTS) {
     const series = financials.facts[concept.key];
@@ -121,11 +122,12 @@ export function buildSeriesCatalog(
   }
 
   for (const metric of METRICS) {
-    const annual = computeMetricSeries(metric, financials.facts, annualPeriods);
+    const annual = computeMetricSeries(metric, financials.facts, annualPeriods, basis);
     const quarterly = computeMetricSeries(
       metric,
       financials.facts,
       quarterlyPeriods.map((k) => `Q:${k}`),
+      basis,
     );
     if (annual.every((v) => v === null) && quarterly.every((v) => v === null)) continue;
 

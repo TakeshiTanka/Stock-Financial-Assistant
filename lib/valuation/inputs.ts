@@ -124,6 +124,7 @@ export function buildAnchor(data: CompanyData): DcfAnchor {
   const shares = resolveValuationShares(financials, {
     latestQuarterKey: financials.quarterly.at(-1)?.key ?? null,
     latestAnnualKey: latest?.key ?? null,
+    splits: data.prices?.splits ?? null,
   });
 
   return {

@@ -100,7 +100,7 @@ function readAt(
 
   // One shared formula with the ratio series, so a company can never show net
   // cash in its valuation and a dash on its overview.
-  const resolved = resolveNetDebt({ get, prev: () => null, filerReportsDebt });
+  const resolved = resolveNetDebt({ get, filerReportsDebt });
   const { totalDebt, cash: cashAndInvestments } = resolved;
   const debtStatus = resolved.status;
 

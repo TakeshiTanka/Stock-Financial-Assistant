@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { latestBalanceSheet, type BalanceSheetSnapshot } from "@/lib/balance-sheet";
+import { adjustShareCount } from "@/lib/corporate-actions";
 import { getPriceHistory, deriveValuation } from "@/lib/prices";
 import {
   NoFinancialDataError,
@@ -41,9 +42,22 @@ export const loadCompany = cache(async (ticker: string): Promise<CompanyData> =>
   // figures up to three quarters apart into a single enterprise value.
   const balanceSheet = latestBalanceSheet(financials);
 
-  const shares =
+  const reportedShares =
     balanceSheet?.sharesOutstanding ??
     (latestAnnual ? financials.facts.sharesDiluted?.[latestAnnual]?.value ?? null : null);
+
+  // Market cap multiplies today's price by a count filed months ago, and a split
+  // in between puts the two on different bases. The price series is already
+  // split-adjusted at source, so the share count has to be moved onto the same
+  // footing or the product is wrong by the whole split factor — a 10-for-1 would
+  // understate the company tenfold until it next filed.
+  const sharesAsOf =
+    balanceSheet?.asOf ??
+    (latestAnnual ? financials.annual.at(-1)?.end ?? null : null);
+  const shares =
+    sharesAsOf === null
+      ? reportedShares
+      : adjustShareCount(reportedShares, prices?.splits ?? null, sharesAsOf).adjusted;
 
   const { marketCap, enterpriseValue } = deriveValuation({
     price: prices?.latest ?? null,

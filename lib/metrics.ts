@@ -1,6 +1,60 @@
-import type { FactTable, FactValue, LineItemKey } from "@/lib/types";
+import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
+import type { FactTable, FactValue, Financials, LineItemKey, Period } from "@/lib/types";
 
 export type MetricFormat = "percent" | "ratio" | "currency" | "perShare" | "multiple";
+
+/** Line items denominated in shares, which a split multiplies. */
+type ShareCountKey = Extract<
+  LineItemKey,
+  "sharesBasic" | "sharesDiluted" | "sharesOutstanding" | "coverPageShares"
+>;
+
+/** Line items denominated per share, which a split divides. */
+type PerShareKey = Extract<LineItemKey, "epsBasic" | "epsDiluted">;
+
+/**
+ * What a metric needs to restate share-denominated figures onto today's basis.
+ *
+ * Carried explicitly rather than defaulted, because the two ways of having no
+ * adjustment are not the same thing: a company that never split, and a company
+ * whose split history could not be retrieved. `splits: null` is the second, and
+ * every call site has to say which it means.
+ */
+export interface SplitBasis {
+  splits: SplitEvent[] | null;
+  /** Reporting date for a period key, against which splits are dated. */
+  endOf: (periodKey: string) => string | null;
+}
+
+/**
+ * A share basis built from a company's own periods.
+ *
+ * Keys are stored exactly as the fact table uses them — bare for annual,
+ * `Q:`-prefixed for quarterly — so a metric series over either basis resolves
+ * its reporting dates without the caller reformatting keys.
+ */
+export function shareBasisFor(
+  periods: { annual: Period[]; quarterly: Period[] },
+  splits: SplitEvent[] | null,
+): SplitBasis {
+  const ends = new Map<string, string>();
+  for (const period of periods.annual) ends.set(period.key, period.end);
+  for (const period of periods.quarterly) ends.set(`Q:${period.key}`, period.end);
+  return { splits, endOf: (key) => ends.get(key) ?? null };
+}
+
+/** Convenience wrapper for the common case of a loaded company. */
+export function shareBasisOf(financials: Financials, splits: SplitEvent[] | null): SplitBasis {
+  return shareBasisFor(financials, splits);
+}
+
+/**
+ * A basis that performs no adjustment, for callers with no split history.
+ *
+ * Named so it reads as a deliberate choice at the call site rather than an
+ * omitted argument.
+ */
+export const UNADJUSTED_BASIS: SplitBasis = { splits: null, endOf: () => null };
 
 export interface MetricDef {
   key: string;
@@ -24,7 +78,42 @@ export interface MetricContext {
    * series and the point-in-time snapshot cannot disagree.
    */
   filerReportsDebt: boolean;
+
+  /**
+   * Share count for this period restated onto the current basis.
+   *
+   * Anything that compares periods, or divides a dollar figure by shares to
+   * produce a series, has to read shares through here. Reported counts sit on
+   * whatever basis was current when they were filed: NVIDIA's diluted count
+   * steps 0.63B → 2.54B → 24.80B across two splits, so a raw year-over-year
+   * change reads as a 900% issuance and a raw revenue-per-share series falls by
+   * an order of magnitude in a year the business grew.
+   */
+  shares: (key: ShareCountKey) => number | null;
+  prevShares: (key: ShareCountKey) => number | null;
+
+  /** Per-share figure for this period restated onto the current basis. */
+  perShare: (key: PerShareKey) => number | null;
+  prevPerShare: (key: PerShareKey) => number | null;
 }
+
+/**
+ * The diluted count, falling back to period-end shares outstanding.
+ *
+ * Both are read through the adjusted accessor. They are different measures —
+ * one a weighted average over the period, the other an instant — and the
+ * fallback is a last resort for filers that never tag a diluted denominator.
+ */
+const dilutedShares = (ctx: MetricContext): number | null =>
+  ctx.shares("sharesDiluted") ?? ctx.shares("sharesOutstanding");
+
+/**
+ * The part of a metric context debt resolution actually reads.
+ *
+ * Narrower than the full context so the balance-sheet snapshot can call the
+ * canonical formula without fabricating share accessors it has no use for.
+ */
+export type DebtContext = Pick<MetricContext, "get" | "filerReportsDebt">;
 
 /**
  * Canonical debt and net debt for one period.
@@ -34,7 +123,7 @@ export interface MetricContext {
  * debt line on a complete balance sheet as an affirmative zero, while the ratio
  * returned null, so Arista showed net cash in its DCF and "—" on Overview.
  */
-export function resolveNetDebt(ctx: MetricContext): {
+export function resolveNetDebt(ctx: DebtContext): {
   totalDebt: number | null;
   cash: number | null;
   netDebt: number | null;
@@ -166,16 +255,21 @@ export const METRICS: MetricDef[] = [
     label: "Diluted EPS Growth (YoY)",
     group: "Growth",
     format: "percent",
-    description: "Year-over-year change in diluted earnings per share",
-    compute: ({ get, prev }) => growth(get("epsDiluted"), prev("epsDiluted")),
+    description: "Year-over-year change in diluted earnings per share, both years on the current share basis",
+    // Read through the adjusted accessor because the two years can sit on
+    // different share bases. NVIDIA reported $11.93 for FY2024 and $2.94 for
+    // FY2025 either side of a 10-for-1 split: as filed that is a 75% collapse,
+    // on one basis it is a 146% gain.
+    compute: ({ perShare, prevPerShare }) => growth(perShare("epsDiluted"), prevPerShare("epsDiluted")),
   },
   {
     key: "shareCountChange",
     label: "Share Count Change (YoY)",
     group: "Growth",
     format: "percent",
-    description: "Change in diluted weighted-average shares — negative means buybacks shrank the count",
-    compute: ({ get, prev }) => growth(get("sharesDiluted"), prev("sharesDiluted")),
+    description:
+      "Change in diluted weighted-average shares on the current share basis — negative means buybacks shrank the count",
+    compute: ({ shares, prevShares }) => growth(shares("sharesDiluted"), prevShares("sharesDiluted")),
   },
 
   // ------------------------------------------------------------- Returns
@@ -323,24 +417,28 @@ export const METRICS: MetricDef[] = [
   },
 
   // ----------------------------------------------------------- Per Share
+  // Each divides a dollar figure — unaffected by splits — by a share count, so
+  // the denominator alone decides whether the series is comparable across one.
+  // On the reported basis a split makes the series jump by the split factor in
+  // a single year; on the adjusted basis it is continuous.
   {
     key: "bookValuePerShare",
     label: "Book Value / Share",
     group: "Per Share",
     format: "perShare",
-    description: "Shareholders' equity ÷ diluted shares",
-    compute: ({ get }) => div(get("totalEquity"), get("sharesDiluted") ?? get("sharesOutstanding")),
+    description: "Shareholders' equity ÷ diluted shares, on the current share basis",
+    compute: (ctx) => div(ctx.get("totalEquity"), dilutedShares(ctx)),
   },
   {
     key: "fcfPerShare",
     label: "Free Cash Flow / Share",
     group: "Per Share",
     format: "perShare",
-    description: "Free cash flow ÷ diluted shares",
-    compute: ({ get }) => {
-      const ocf = get("operatingCashFlow");
+    description: "Free cash flow ÷ diluted shares, on the current share basis",
+    compute: (ctx) => {
+      const ocf = ctx.get("operatingCashFlow");
       if (ocf === null) return null;
-      return div(ocf - (get("capex") ?? 0), get("sharesDiluted") ?? get("sharesOutstanding"));
+      return div(ocf - (ctx.get("capex") ?? 0), dilutedShares(ctx));
     },
   },
   {
@@ -348,8 +446,8 @@ export const METRICS: MetricDef[] = [
     label: "Revenue / Share",
     group: "Per Share",
     format: "perShare",
-    description: "Revenue ÷ diluted shares",
-    compute: ({ get }) => div(get("revenue"), get("sharesDiluted") ?? get("sharesOutstanding")),
+    description: "Revenue ÷ diluted shares, on the current share basis",
+    compute: (ctx) => div(ctx.get("revenue"), dilutedShares(ctx)),
   },
 ];
 
@@ -375,14 +473,14 @@ export function computeMetricSeries(
   metric: MetricDef,
   facts: FactTable,
   periodKeys: string[],
+  basis: SplitBasis,
 ): Array<number | null> {
+  const reportsDebt = filerReportsDebt(facts);
   return periodKeys.map((key, index) => {
     const previousKey = index > 0 ? periodKeys[index - 1] : null;
-    const ctx: MetricContext = {
-      get: (lineItem) => facts[lineItem]?.[key]?.value ?? null,
-      prev: (lineItem) => (previousKey ? facts[lineItem]?.[previousKey]?.value ?? null : null),
-      filerReportsDebt: filerReportsDebt(facts),
-    };
+    const ctx = buildContext(facts, key, previousKey, basis, reportsDebt, (lineItem, period) =>
+      facts[lineItem]?.[period]?.value ?? null,
+    );
     try {
       const value = metric.compute(ctx);
       return value !== null && Number.isFinite(value) ? value : null;
@@ -390,6 +488,49 @@ export function computeMetricSeries(
       return null;
     }
   });
+}
+
+/**
+ * Assemble the context a metric computes against.
+ *
+ * Shared by the plain series and the lineage-recording path so both see
+ * identical values — a second copy of this wiring would let a cell's audit
+ * trail disagree with the number printed above it.
+ *
+ * `read` is injected so the lineage path can observe every access without the
+ * adjustment logic having to know it is being watched.
+ */
+function buildContext(
+  facts: FactTable,
+  periodKey: string,
+  previousKey: string | null,
+  basis: SplitBasis,
+  reportsDebt: boolean,
+  read: (lineItem: LineItemKey, period: string) => number | null,
+): MetricContext {
+  const restate = (
+    adjust: typeof adjustShareCount,
+    lineItem: LineItemKey,
+    period: string | null,
+  ): number | null => {
+    if (period === null) return null;
+    const reported = read(lineItem, period);
+    const end = basis.endOf(period);
+    // Without a reporting date there is nothing to date the splits against, so
+    // the reported figure stands rather than being adjusted by a guess.
+    if (end === null) return reported;
+    return adjust(reported, basis.splits, end).adjusted;
+  };
+
+  return {
+    get: (lineItem) => read(lineItem, periodKey),
+    prev: (lineItem) => (previousKey ? read(lineItem, previousKey) : null),
+    filerReportsDebt: reportsDebt,
+    shares: (key) => restate(adjustShareCount, key, periodKey),
+    prevShares: (key) => restate(adjustShareCount, key, previousKey),
+    perShare: (key) => restate(adjustPerShare, key, periodKey),
+    prevPerShare: (key) => restate(adjustPerShare, key, previousKey),
+  };
 }
 
 /**
@@ -410,6 +551,7 @@ export function computeMetricWithLineage(
   facts: FactTable,
   periodKey: string,
   previousKey: string | null,
+  basis: SplitBasis,
 ): {
   value: number | null;
   /** Line items the metric touched, in access order, resolved or not. */
@@ -428,11 +570,7 @@ export function computeMetricWithLineage(
     return fact?.value ?? null;
   };
 
-  const ctx: MetricContext = {
-    get: (lineItem) => record(lineItem, periodKey),
-    prev: (lineItem) => (previousKey ? record(lineItem, previousKey) : null),
-    filerReportsDebt: filerReportsDebt(facts),
-  };
+  const ctx = buildContext(facts, periodKey, previousKey, basis, filerReportsDebt(facts), record);
 
   let value: number | null = null;
   try {

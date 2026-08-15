@@ -12,9 +12,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { latestBalanceSheet } from "../lib/balance-sheet";
-import { METRIC_BY_KEY, computeMetricSeries, filerReportsDebt, resolveNetDebt } from "../lib/metrics";
+import {
+  METRIC_BY_KEY,
+  UNADJUSTED_BASIS,
+  computeMetricSeries,
+  filerReportsDebt,
+  resolveNetDebt,
+} from "../lib/metrics";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
-import type { FactTable, Financials } from "../lib/types";
+import type { FactTable, Financials, LineItemKey } from "../lib/types";
 
 const FIXTURE_DIR = path.join(process.cwd(), "tests", "fixtures");
 
@@ -35,9 +41,7 @@ function load(ticker: string): Financials {
 /** The context a metric sees for one period, built the same way the app does. */
 function contextFor(facts: FactTable, period: string) {
   return {
-    get: (key: Parameters<typeof resolveNetDebt>[0]["get"] extends (k: infer K) => unknown ? K : never) =>
-      facts[key]?.[period]?.value ?? null,
-    prev: () => null,
+    get: (key: LineItemKey) => facts[key]?.[period]?.value ?? null,
     filerReportsDebt: filerReportsDebt(facts),
   };
 }
@@ -117,7 +121,9 @@ describe("leverage metrics share the canonical debt figure", () => {
       const canonical = resolveNetDebt(contextFor(fin.facts, latest));
 
       const debtToEquity =
-        computeMetricSeries(METRIC_BY_KEY.get("debtToEquity")!, fin.facts, periods).at(-1) ?? null;
+        computeMetricSeries(METRIC_BY_KEY.get("debtToEquity")!, fin.facts, periods, UNADJUSTED_BASIS).at(
+          -1,
+        ) ?? null;
 
       const equity = fin.facts.totalEquity?.[latest]?.value ?? null;
 
