@@ -41,6 +41,9 @@ async function fetchPrices(symbol: string): Promise<{ points: PricePoint[]; late
     const res = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
       cache: "no-store",
+      // Prices are supplementary; a slow quote source must never hold up a page
+      // that can render its financials without one.
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
     payload = (await res.json()) as YahooChart;

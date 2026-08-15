@@ -10,6 +10,15 @@ const CONTACT = process.env.SEC_CONTACT_EMAIL || "research-platform@example.com"
 const USER_AGENT = `CompanyResearchPlatform/1.0 (${CONTACT})`;
 const MIN_INTERVAL_MS = 110;
 
+/**
+ * Upstream requests must not outlive the host's function budget. Without a
+ * ceiling a stalled SEC connection would hold the request open until the
+ * platform killed it, turning a slow dependency into a gateway timeout with no
+ * diagnostic. Generous enough for the largest companyfacts payloads, which run
+ * to tens of megabytes.
+ */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 let queue: Promise<unknown> = Promise.resolve();
 let lastRequestAt = 0;
 
@@ -48,9 +57,24 @@ export async function secFetchJson<T>(url: string): Promise<T | null> {
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
         // We do our own disk caching; don't let fetch layer another one on top.
         cache: "no-store",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
-      throw new SecError(`Network error reaching SEC: ${(err as Error).message}`, 0);
+      const error = err as Error;
+      if (error.name === "TimeoutError" || error.name === "AbortError") {
+        throw new SecError(`SEC request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`, 504);
+      }
+      throw new SecError(`Network error reaching SEC: ${error.message}`, 0);
+    }
+
+    // SEC returns 403 when its fair-access policy is breached. Surfacing it
+    // distinctly matters in production, where many instances share one egress
+    // address and can collectively exceed the limit.
+    if (res.status === 403 || res.status === 429) {
+      throw new SecError(
+        "SEC rate limit reached. The platform throttles requests, but shared egress can still trip the limit.",
+        res.status,
+      );
     }
 
     // A company that has never filed the requested resource is a legitimate

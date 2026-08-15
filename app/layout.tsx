@@ -4,8 +4,26 @@ import { SearchBox } from "@/components/SearchBox";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Equity Research Platform",
-  description: "Ten years of as-reported SEC financials, ratios, and presentation-ready charts.",
+  // A template so company pages read "AAPL — Equity Research" while the root
+  // keeps its full name.
+  title: {
+    default: "Equity Research Platform",
+    template: "%s · Equity Research",
+  },
+  description:
+    "Ten years of as-reported SEC EDGAR financials for US public companies, with computed ratios, a five-year unlevered DCF, and presentation-ready charts. Every figure traceable to its filing.",
+  applicationName: "Equity Research Platform",
+  authors: [{ name: "Takeshi Tanaka" }],
+  keywords: ["equity research", "SEC EDGAR", "XBRL", "DCF valuation", "financial statements"],
+  openGraph: {
+    title: "Equity Research Platform",
+    description:
+      "Ten years of as-reported SEC financials, computed ratios, DCF valuation, and presentation-ready charts.",
+    type: "website",
+  },
+  // A public demo built on filings has nothing to gain from search indexing and
+  // could be mistaken for an data vendor; keep it out of results.
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

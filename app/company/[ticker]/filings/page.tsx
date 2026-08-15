@@ -1,6 +1,18 @@
 import { loadFilings } from "@/lib/company-data";
 import { formatDate } from "@/lib/format";
 
+/**
+ * Serve this route from the host's cache for an hour before regenerating.
+ *
+ * Without it every visitor triggers a fresh SEC fetch. SEC's fair-access policy
+ * is per-address, and a public deployment shares one egress across many
+ * instances, so uncached traffic could collectively breach the limit and get
+ * the deployment blocked. Filings change daily at most, so an hour costs
+ * nothing in accuracy.
+ */
+export const revalidate = 3600;
+
+
 export default async function FilingsPage({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
   const filings = await loadFilings(ticker);
