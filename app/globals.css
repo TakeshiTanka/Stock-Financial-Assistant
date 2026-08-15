@@ -108,6 +108,31 @@ body {
   background: color-mix(in srgb, var(--color-accent) 4%, transparent);
 }
 
+/*
+ * Financial value cells.
+ *
+ * Styling lives here rather than on each cell because these tables render
+ * several hundred of them and a repeated class attribute is paid for once per
+ * cell in the server payload. The quality marker is drawn from a data
+ * attribute for the same reason: an annotated cell costs a few characters
+ * instead of a nested element.
+ */
+.pv-cell {
+  cursor: pointer;
+  text-decoration: underline dotted var(--color-border-strong);
+  text-underline-offset: 4px;
+}
+.pv-cell:hover {
+  text-decoration-color: var(--color-accent);
+}
+.pv-cell[data-pv-mark]::after {
+  content: attr(data-pv-mark);
+  vertical-align: super;
+  font-size: 9px;
+  color: var(--color-ink-faint);
+  margin-left: 1px;
+}
+
 /* A consistent, visible focus ring — never removed for aesthetics. */
 :where(a, button, input, select, [tabindex]):focus-visible {
   outline: 2px solid var(--color-accent);

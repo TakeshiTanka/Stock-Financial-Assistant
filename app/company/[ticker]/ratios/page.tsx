@@ -1,4 +1,9 @@
-import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
+import {
+  ProvenanceScope,
+  ValueCell,
+  rowAttrs,
+  tableAttrs,
+} from "@/components/provenance/ProvenanceTable";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatMetric } from "@/lib/format";
 import { computeMetricSeries, metricGroups, shareBasisOf } from "@/lib/metrics";
@@ -25,7 +30,8 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
   const groups = metricGroups();
 
   return (
-    <div className="space-y-6">
+    <ProvenanceScope ticker={financials.profile.ticker}>
+      <div className="space-y-6">
       <p className="text-[12px] text-ink-faint">
         Every ratio is computed from the as-reported line items on the Financials tab — nothing here
         is sourced from a third party. Hover a row for its definition.
@@ -48,7 +54,10 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
           <section key={group}>
             <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">{group}</h2>
             <div className="overflow-x-auto rounded border border-border">
-              <table className="w-full border-collapse text-[12.5px]">
+              <table
+                className="w-full border-collapse text-[12.5px]"
+                {...tableAttrs("metric", periodKeys)}
+              >
                 <thead>
                   <tr className="border-b border-border bg-surface">
                     <th className="sticky-col min-w-[200px] px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
@@ -63,22 +72,20 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
                 </thead>
                 <tbody>
                   {rows.map(({ metric, values }) => (
-                    <tr key={metric.key} className="data-row border-t border-border/50">
+                    <tr
+                      key={metric.key}
+                      {...rowAttrs(metric.key)}
+                      className="data-row border-t border-border/50"
+                    >
                       <td className="sticky-col px-3 py-1" title={metric.description}>
                         {metric.label}
                       </td>
                       {values.map((value, i) => (
-                        <td key={i} className="tabular px-3 py-1 text-right">
-                          <ProvenanceCell
-                            formatted={formatMetric(value, metric.format)}
-                            quality={value === null ? "missing" : "reconstructed"}
-                            query={{
-                              ticker: financials.profile.ticker,
-                              period: periods[i].key,
-                              metric: metric.key,
-                            }}
-                          />
-                        </td>
+                        <ValueCell
+                          key={i}
+                          formatted={formatMetric(value, metric.format)}
+                          quality={value === null ? "missing" : "reconstructed"}
+                        />
                       ))}
                     </tr>
                   ))}
@@ -88,6 +95,7 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
           </section>
         );
       })}
-    </div>
+      </div>
+    </ProvenanceScope>
   );
 }

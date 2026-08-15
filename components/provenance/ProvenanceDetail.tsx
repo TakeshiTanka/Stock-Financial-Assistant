@@ -1,112 +1,31 @@
-"use client";
-
-import { useEffect, useRef, useState } from "react";
-import { formatDate } from "@/lib/format";
+﻿import { formatDate } from "@/lib/format";
 import {
   QUALITY_DESCRIPTIONS,
   QUALITY_LABELS,
-  QUALITY_MARKS,
   SOURCE_LABELS,
   type CalculationLineage,
   type ProvenanceEntry,
-  type QualityStatus,
 } from "@/lib/provenance";
 
 /**
- * The one provenance surface.
+ * The contents of an open provenance panel.
  *
- * Every table that shows a financial number uses this, so statements, ratios
- * and valuation all explain themselves the same way.
+ * Every table that shows a financial number resolves to one of these bodies, so
+ * statements, ratios and valuation all explain themselves the same way. They
+ * are server-renderable; the interaction that opens them lives in
+ * `ProvenanceSurface`, one instance per page rather than one per cell.
  *
- * The record is fetched when the cell is opened rather than embedded in the
- * page. Statement and ratio tables render hundreds of cells; shipping each
- * one's audit trail up front cost 600KB on ratios and 443KB on financials, for
- * detail almost none of which is ever viewed. Cells now carry identifiers only.
+ * A record is either a reported fact or a calculation with its inputs, and the
+ * two are told apart by which the endpoint returned.
  */
-export function ProvenanceCell({
-  formatted,
-  quality,
-  query,
+export function ProvenanceBody({
+  detail,
 }: {
-  formatted: string;
-  /** Known without a fetch, so the cell can show its marker immediately. */
-  quality: QualityStatus;
-  /** Identifies the cell to the provenance endpoint. */
-  query: { ticker: string; period: string; item?: string; metric?: string };
+  detail: { entry?: ProvenanceEntry; lineage?: CalculationLineage };
 }) {
-  const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<{ entry?: ProvenanceEntry; lineage?: CalculationLineage } | null>(
-    null,
-  );
-  const [failed, setFailed] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  async function toggle() {
-    const next = !open;
-    setOpen(next);
-    // Fetched once per cell and kept for the life of the page.
-    if (!next || detail || failed) return;
-
-    const params = new URLSearchParams({ ticker: query.ticker, period: query.period });
-    if (query.item) params.set("item", query.item);
-    if (query.metric) params.set("metric", query.metric);
-
-    try {
-      const res = await fetch(`/api/provenance?${params}`);
-      if (!res.ok) throw new Error(String(res.status));
-      setDetail(await res.json());
-    } catch {
-      setFailed(true);
-    }
-  }
-
-  const mark = QUALITY_MARKS[quality];
-
-  return (
-    <span ref={ref} className="relative inline-block">
-      <button
-        type="button"
-        onClick={toggle}
-        title="Show where this number came from"
-        className={`tabular cursor-pointer underline decoration-dotted decoration-border-strong underline-offset-4 hover:decoration-accent ${
-          open ? "text-accent" : ""
-        }`}
-      >
-        {formatted}
-        {mark && <span className="ml-0.5 align-super text-[9px] text-ink-faint">{mark}</span>}
-      </button>
-
-      {open && (
-        <div className="absolute right-0 z-50 mt-1 w-[330px] rounded-lg border border-border bg-raised p-3 text-left shadow-lg">
-          {failed ? (
-            <p className="text-[12px] text-ink-muted">Could not load the source record.</p>
-          ) : !detail ? (
-            <p className="text-[12px] text-ink-muted">Loading source…</p>
-          ) : detail.lineage ? (
-            <LineageBody lineage={detail.lineage} />
-          ) : detail.entry ? (
-            <EntryBody entry={detail.entry} />
-          ) : null}
-        </div>
-      )}
-    </span>
-  );
+  if (detail.lineage) return <LineageBody lineage={detail.lineage} />;
+  if (detail.entry) return <EntryBody entry={detail.entry} />;
+  return <p className="text-[12px] text-ink-muted">No source record for this cell.</p>;
 }
 
 function QualityBadge({ entry }: { entry: ProvenanceEntry }) {
@@ -162,7 +81,7 @@ function EntryBody({ entry }: { entry: ProvenanceEntry }) {
           rel="noreferrer noopener"
           className="mt-2 inline-block text-[11.5px] text-accent hover:underline"
         >
-          Open filing on EDGAR ↗
+          Open filing on EDGAR â†—
         </a>
       )}
     </div>
