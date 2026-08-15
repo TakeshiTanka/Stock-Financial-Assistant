@@ -172,8 +172,3 @@ export function fiscalCalendar(annualEnds: string[]): (end: string) => string | 
     return new Date(toTime(previous) + DAY_MS).toISOString().slice(0, 10);
   };
 }
-
-/** True when the fact is usable as evidence of a fiscal year end. */
-export function isAnnualPeriodFact(fact: ClassifiableFact): boolean {
-  return classifyFact(fact).periodType === "annual";
-}

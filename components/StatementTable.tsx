@@ -43,13 +43,18 @@ export function StatementTable({
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full border-collapse text-[13px]">
-        <thead>
-          <tr className="border-b border-border bg-surface">
-            <th className="sticky-col min-w-[220px] px-3 py-2 text-left font-medium">Line Item</th>
+    <div className="max-h-[calc(100vh-16rem)] overflow-auto rounded border border-border">
+      <table className="w-full border-collapse text-[12.5px]">
+        <thead className="sticky-head">
+          <tr className="border-b border-border">
+            <th className="sticky-col min-w-[200px] px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              Line Item
+            </th>
             {periods.map((p) => (
-              <th key={p.key} className="tabular min-w-[104px] px-3 py-2 text-right font-medium">
+              <th
+                key={p.key}
+                className="tabular min-w-[96px] px-3 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
+              >
                 {basis === "annual" ? `FY${p.fiscalYear}` : p.key}
               </th>
             ))}
@@ -59,18 +64,20 @@ export function StatementTable({
           {rows.map(({ concept, cells }) => (
             <tr
               key={concept.key}
-              className={`border-b border-border last:border-0 ${
-                concept.emphasis ? "font-semibold" : ""
+              className={`data-row ${
+                concept.emphasis
+                  ? "border-t border-border-strong font-semibold"
+                  : "border-t border-border/50"
               }`}
             >
               <td
-                className="sticky-col px-3 py-1.5"
+                className={`sticky-col py-1 pr-3 ${concept.depth ? "text-ink-secondary" : ""}`}
                 style={{ paddingLeft: 12 + (concept.depth ?? 0) * 14 }}
               >
                 {concept.label}
               </td>
               {cells.map((cell, i) => (
-                <td key={i} className="tabular px-3 py-1.5 text-right">
+                <td key={i} className="tabular px-3 py-1 text-right">
                   <ProvenanceCell
                     formatted={formatLineItem(cell?.value, concept.unit)}
                     quality={resolveQuality(concept.key, cell ?? undefined).quality}

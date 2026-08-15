@@ -33,6 +33,20 @@ const SURFACES: Array<{ id: ChartSurface; label: string }> = [
   { id: "transparent", label: "Transparent" },
 ];
 
+interface ChartSettings {
+  selected: string[];
+  basis: "annual" | "quarterly";
+  count: number;
+  kind: ChartKind;
+  surface: ChartSurface;
+  paletteId: string;
+  aspectId: string;
+  fontScale: number;
+  labelEndpoints: boolean;
+  title: string;
+  subtitle: string;
+}
+
 export function ChartStudio({
   catalog,
   ticker,
@@ -42,21 +56,34 @@ export function ChartStudio({
   ticker: string;
   companyName: string;
 }) {
-  const [selected, setSelected] = useState<string[]>(() => {
-    const revenue = catalog.entries.find((e) => e.key === "item:revenue");
-    const income = catalog.entries.find((e) => e.key === "item:netIncome");
-    return [revenue?.key, income?.key].filter(Boolean) as string[];
-  });
-  const [basis, setBasis] = useState<"annual" | "quarterly">("annual");
-  const [count, setCount] = useState(10);
-  const [kind, setKind] = useState<ChartKind>("bar");
-  const [surface, setSurface] = useState<ChartSurface>("light");
-  const [paletteId, setPaletteId] = useState(PALETTES[0].id);
-  const [aspectId, setAspectId] = useState(ASPECTS[0].id);
-  const [fontScale, setFontScale] = useState(1);
-  const [labelEndpoints, setLabelEndpoints] = useState(true);
-  const [title, setTitle] = useState(`${companyName} — Revenue & Net Income`);
-  const [subtitle, setSubtitle] = useState("");
+  // One settings object rather than a dozen parallel useState calls: every field
+  // describes the same figure, they always change together, and a single setter
+  // keeps the control handlers to one line each.
+  const [settings, setSettings] = useState<ChartSettings>(() => ({
+    selected: [
+      catalog.entries.find((e) => e.key === "item:revenue")?.key,
+      catalog.entries.find((e) => e.key === "item:netIncome")?.key,
+    ].filter(Boolean) as string[],
+    basis: "annual",
+    count: 10,
+    kind: "bar",
+    surface: "light",
+    paletteId: PALETTES[0].id,
+    aspectId: ASPECTS[0].id,
+    fontScale: 1,
+    labelEndpoints: true,
+    title: `${companyName} — Revenue & Net Income`,
+    subtitle: "",
+  }));
+  const set = <K extends keyof ChartSettings>(key: K, value: ChartSettings[K]) =>
+    setSettings((current) => ({ ...current, [key]: value }));
+
+  const {
+    selected, basis, count, kind, surface, paletteId, aspectId, fontScale, labelEndpoints,
+    title, subtitle,
+  } = settings;
+
+  // Transient view state, unrelated to the figure being composed.
   const [showTable, setShowTable] = useState(false);
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -176,13 +203,14 @@ export function ChartStudio({
   }
 
   function toggle(key: string) {
-    setSelected((current) =>
-      current.includes(key)
-        ? current.filter((k) => k !== key)
+    set(
+      "selected",
+      selected.includes(key)
+        ? selected.filter((k) => k !== key)
         : // Past six series the palette can no longer keep hues distinguishable.
-          current.length >= 6
-          ? current
-          : [...current, key],
+          selected.length >= 6
+          ? selected
+          : [...selected, key],
     );
   }
 
@@ -259,15 +287,15 @@ export function ChartStudio({
             ]}
             value={basis}
             onChange={(v) => {
-              setBasis(v as "annual" | "quarterly");
-              setCount(v === "annual" ? 10 : 12);
+              set("basis", v as "annual" | "quarterly");
+              set("count", v === "annual" ? 10 : 12);
             }}
           />
-          <Segmented options={KINDS} value={kind} onChange={(v) => setKind(v as ChartKind)} />
+          <Segmented options={KINDS} value={kind} onChange={(v) => set("kind", v as ChartKind)} />
           <Segmented
             options={SURFACES}
             value={surface}
-            onChange={(v) => setSurface(v as ChartSurface)}
+            onChange={(v) => set("surface", v as ChartSurface)}
           />
           <label className="flex items-center gap-2 text-ink-muted">
             Periods
@@ -276,7 +304,7 @@ export function ChartStudio({
               min={3}
               max={allPeriods.length}
               value={Math.min(count, allPeriods.length)}
-              onChange={(e) => setCount(Number(e.target.value))}
+              onChange={(e) => set("count", Number(e.target.value))}
               className="w-24 accent-accent"
             />
             <span className="tabular w-6">{periods.length}</span>
@@ -287,13 +315,13 @@ export function ChartStudio({
           <Select
             label="Aspect"
             value={aspectId}
-            onChange={setAspectId}
+            onChange={(v) => set("aspectId", v)}
             options={ASPECTS.map((a) => ({ id: a.id, label: a.label }))}
           />
           <Select
             label="Palette"
             value={paletteId}
-            onChange={setPaletteId}
+            onChange={(v) => set("paletteId", v)}
             options={PALETTES.map((p) => ({ id: p.id, label: p.name }))}
           />
           <label className="flex items-center gap-2 text-ink-muted">
@@ -304,7 +332,7 @@ export function ChartStudio({
               max={1.5}
               step={0.05}
               value={fontScale}
-              onChange={(e) => setFontScale(Number(e.target.value))}
+              onChange={(e) => set("fontScale", Number(e.target.value))}
               className="w-20 accent-accent"
             />
           </label>
@@ -312,7 +340,7 @@ export function ChartStudio({
             <input
               type="checkbox"
               checked={labelEndpoints}
-              onChange={(e) => setLabelEndpoints(e.target.checked)}
+              onChange={(e) => set("labelEndpoints", e.target.checked)}
               className="accent-accent"
             />
             Label last point
@@ -322,13 +350,13 @@ export function ChartStudio({
         <div className="mb-3 grid gap-2 sm:grid-cols-2">
           <input
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => set("title", e.target.value)}
             placeholder="Chart title"
             className="rounded border border-border bg-surface px-2.5 py-1.5 text-[13px] outline-none focus:border-accent"
           />
           <input
             value={subtitle}
-            onChange={(e) => setSubtitle(e.target.value)}
+            onChange={(e) => set("subtitle", e.target.value)}
             placeholder="Subtitle (optional)"
             className="rounded border border-border bg-surface px-2.5 py-1.5 text-[13px] outline-none focus:border-accent"
           />

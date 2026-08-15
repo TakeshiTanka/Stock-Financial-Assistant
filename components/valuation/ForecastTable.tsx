@@ -1,5 +1,3 @@
-"use client";
-
 import { formatCurrency, formatPercent } from "@/lib/format";
 import type { ForecastYear, HistoricalYear } from "@/lib/valuation/types";
 

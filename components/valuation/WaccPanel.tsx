@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { PercentInput, Segmented } from "@/components/ui/Controls";
 import { formatCurrency, formatPercent } from "@/lib/format";

@@ -24,7 +24,7 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
   const groups = metricGroups();
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
       <p className="text-[12px] text-ink-faint">
         Every ratio is computed from the as-reported line items on the Financials tab — nothing here
         is sourced from a third party. Hover a row for its definition.
@@ -45,16 +45,16 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
 
         return (
           <section key={group}>
-            <h2 className="mb-2 text-[14px] font-semibold">{group}</h2>
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full border-collapse text-[13px]">
+            <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">{group}</h2>
+            <div className="overflow-x-auto rounded border border-border">
+              <table className="w-full border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b border-border bg-surface">
-                    <th className="sticky-col min-w-[220px] px-3 py-2 text-left font-medium">
+                    <th className="sticky-col min-w-[200px] px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                       Metric
                     </th>
                     {periods.map((p) => (
-                      <th key={p.key} className="tabular min-w-[92px] px-3 py-2 text-right font-medium">
+                      <th key={p.key} className="tabular min-w-[88px] px-3 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                         FY{p.fiscalYear}
                       </th>
                     ))}
@@ -62,12 +62,12 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
                 </thead>
                 <tbody>
                   {rows.map(({ metric, values }) => (
-                    <tr key={metric.key} className="border-b border-border last:border-0">
-                      <td className="sticky-col px-3 py-1.5" title={metric.description}>
+                    <tr key={metric.key} className="data-row border-t border-border/50">
+                      <td className="sticky-col px-3 py-1" title={metric.description}>
                         {metric.label}
                       </td>
                       {values.map((value, i) => (
-                        <td key={i} className="tabular px-3 py-1.5 text-right">
+                        <td key={i} className="tabular px-3 py-1 text-right">
                           <ProvenanceCell
                             formatted={formatMetric(value, metric.format)}
                             quality={value === null ? "missing" : "reconstructed"}

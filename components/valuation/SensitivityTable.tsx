@@ -1,5 +1,3 @@
-"use client";
-
 import { formatPercent, formatPrice } from "@/lib/format";
 import type { SensitivityGrid } from "@/lib/valuation/sensitivity";
 

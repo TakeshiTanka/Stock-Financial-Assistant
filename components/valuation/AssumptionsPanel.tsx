@@ -1,5 +1,3 @@
-"use client";
-
 import { PercentInput } from "@/components/ui/Controls";
 import type { DcfAssumptions, YearAssumptions } from "@/lib/valuation/types";
 

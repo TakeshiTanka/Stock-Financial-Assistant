@@ -33,40 +33,49 @@ export default async function CompanyLayout({
   const symbol = ticker.toUpperCase();
 
   const { financials, prices, marketCap } = await loadCompanyOrNotFound(symbol);
+  const latest = financials.annual.at(-1);
   const { profile } = financials;
   const change = prices?.change1y ?? null;
 
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-4">
-        <div>
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-mono text-[26px] font-semibold tracking-tight">{profile.ticker}</h1>
-            <span className="text-[15px] text-ink-muted">{profile.name}</span>
-          </div>
-          <p className="mt-1 text-[12px] text-ink-faint">
-            {profile.sicDescription ?? "—"}
-            {profile.exchange ? ` · ${profile.exchange}` : ""} · CIK {profile.cik}
-            {financials.annual.at(-1) ? ` · FY end ${formatDate(financials.annual.at(-1)!.end)}` : ""}
-          </p>
-          <div className="mt-2">
+      {/* Ticker and market figures share one baseline so the eye reads identity
+          and price together; metadata sits beneath in a single muted line
+          rather than claiming its own rows. */}
+      <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-border pb-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-[24px] font-semibold leading-none tracking-tight">
+              {profile.ticker}
+            </h1>
+            <span className="truncate text-[14px] text-ink-secondary">{profile.name}</span>
             <WatchlistButton ticker={profile.ticker} name={profile.name} />
           </div>
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-faint">
+            {[
+              profile.exchange,
+              profile.sicDescription,
+              latest ? `FY end ${formatDate(latest.end)}` : null,
+              `CIK ${profile.cik}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
         </div>
 
-        <div className="flex items-end gap-6">
+        <dl className="flex shrink-0 items-start gap-7">
           <Stat label="Price" value={formatPrice(prices?.latest)} />
           <Stat
-            label="1Y Change"
+            label="1Y"
             value={change === null ? "—" : formatPercent(change)}
             tone={change === null ? undefined : change >= 0 ? "positive" : "negative"}
           />
           <Stat label="Market Cap" value={formatCurrency(marketCap)} />
-        </div>
-      </div>
+        </dl>
+      </header>
 
       <CompanyTabs ticker={symbol} />
-      <div className="pt-6">{children}</div>
+      <div className="pt-5">{children}</div>
     </div>
   );
 }
@@ -80,12 +89,18 @@ function Stat({
   value: string;
   tone?: "positive" | "negative";
 }) {
-  const color =
-    tone === "positive" ? "text-positive" : tone === "negative" ? "text-negative" : "text-ink";
   return (
     <div className="text-right">
-      <div className="text-[11px] uppercase tracking-wide text-ink-faint">{label}</div>
-      <div className={`tabular text-[17px] font-semibold ${color}`}>{value}</div>
+      <dd
+        className={`tabular text-[17px] font-semibold leading-none ${
+          tone === "positive" ? "text-positive" : tone === "negative" ? "text-negative" : "text-ink"
+        }`}
+      >
+        {value}
+      </dd>
+      <dt className="mt-1 text-[10px] font-medium uppercase tracking-wider text-ink-faint">
+        {label}
+      </dt>
     </div>
   );
 }

@@ -17,6 +17,18 @@ export function formatCurrency(value: number | null | undefined, decimals = 2): 
   return `$${formatCompact(value, decimals)}`;
 }
 
+/**
+ * Accounting presentation: negatives in parentheses rather than with a minus.
+ *
+ * Statement convention, and easier to scan down a column than a leading sign.
+ * Reserved for statement tables; headline figures keep the plainer form.
+ */
+export function formatAccounting(value: number | null | undefined, decimals = 2): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const magnitude = `$${formatCompact(Math.abs(value), decimals)}`;
+  return value < 0 ? `(${magnitude})` : magnitude;
+}
+
 export function formatPercent(value: number | null | undefined, decimals = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return `${(value * 100).toFixed(decimals)}%`;
@@ -56,9 +68,11 @@ export function formatLineItem(
   unit?: "USD" | "shares" | "USD/shares",
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  if (unit === "USD/shares") return `$${value.toFixed(2)}`;
+  if (unit === "USD/shares") return value < 0 ? `($${Math.abs(value).toFixed(2)})` : `$${value.toFixed(2)}`;
   if (unit === "shares") return formatCompact(value, 2);
-  return formatCurrency(value);
+  // Statement lines use accounting negatives; a parenthesised figure scans
+  // faster down a column than a leading sign.
+  return formatAccounting(value);
 }
 
 export function formatDate(iso: string | undefined): string {

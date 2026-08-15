@@ -35,7 +35,7 @@ export default async function FinancialsPage({
   const limit = basis === "annual" ? 10 : 12;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div className="inline-flex rounded border border-border bg-surface p-0.5 text-[12px]">
           {(["annual", "quarterly"] as const).map((option) => (
@@ -57,7 +57,9 @@ export default async function FinancialsPage({
 
       {STATEMENTS.map((statement) => (
         <section key={statement.id}>
-          <h2 className="mb-2 text-[14px] font-semibold">{statement.label}</h2>
+          <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            {statement.label}
+          </h2>
           <StatementTable
             financials={financials}
             statement={statement.id}

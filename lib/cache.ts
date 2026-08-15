@@ -95,6 +95,6 @@ export async function writeCache(namespace: string, key: string, value: unknown)
   }
 }
 
-export const ONE_HOUR = 60 * 60 * 1000;
+const ONE_HOUR = 60 * 60 * 1000;
 export const ONE_DAY = 24 * ONE_HOUR;
 export const ONE_WEEK = 7 * ONE_DAY;

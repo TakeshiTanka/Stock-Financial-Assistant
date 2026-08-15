@@ -101,25 +101,15 @@ export function DcfWorkbench({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-[12px]">
-          <Segmented
-            options={SCENARIO_ORDER.map((id) => ({ id, label: seeded[id].label }))}
-            value={active}
-            onChange={(id) => setActive(id as ScenarioId)}
-          />
-          <span className="text-ink-faint">{seeded[active].description}</span>
-        </div>
-        <p className="text-right text-[11.5px] leading-relaxed text-ink-faint">
-          Forecast base: FY{anchor.baseFiscalYear}
-          {anchor.basePeriodEnd ? ` ended ${formatDate(anchor.basePeriodEnd)}` : ""}
-          <br />
-          {/* The bridge and the price come from different dates; both are stated
-              rather than implying the balance sheet is live. */}
-          Net debt per {anchor.balanceSheetForm ?? "latest filing"}
-          {anchor.balanceSheetDate ? ` dated ${formatDate(anchor.balanceSheetDate)}` : ""} · price
-          {anchor.priceDate ? ` as of ${formatDate(anchor.priceDate)}` : " current"}
-        </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 text-[11px] text-ink-faint">
+        <span>{seeded[active].description}</span>
+        <span className="text-right leading-relaxed">
+          Base FY{anchor.baseFiscalYear}
+          {anchor.basePeriodEnd ? ` ended ${formatDate(anchor.basePeriodEnd)}` : ""} · net debt per{" "}
+          {anchor.balanceSheetForm ?? "latest filing"}
+          {anchor.balanceSheetDate ? ` ${formatDate(anchor.balanceSheetDate)}` : ""}
+          {anchor.priceDate ? ` · price ${formatDate(anchor.priceDate)}` : ""}
+        </span>
       </div>
 
       {!outcome.ok ? (
@@ -134,40 +124,12 @@ export function DcfWorkbench({
             <WarningBanner key={warning.code} warning={warning} />
           ))}
 
-          <ValuationSummary result={outcome.result} />
-
-          <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3">
-            {scenarioPrices.map((scenario) => (
-              <button
-                key={scenario.id}
-                type="button"
-                onClick={() => setActive(scenario.id)}
-                className={`bg-raised px-4 py-2.5 text-left transition-colors ${
-                  scenario.id === active ? "ring-1 ring-inset ring-accent" : "hover:bg-surface"
-                }`}
-              >
-                <div className="text-[11px] uppercase tracking-wide text-ink-faint">
-                  {scenario.label}
-                </div>
-                <div className="tabular mt-0.5 text-[16px] font-semibold">
-                  {scenario.price === null ? "—" : `$${scenario.price.toFixed(2)}`}
-                </div>
-                <div
-                  className={`tabular text-[11.5px] ${
-                    scenario.upside === null
-                      ? "text-ink-faint"
-                      : scenario.upside >= 0
-                        ? "text-positive"
-                        : "text-negative"
-                  }`}
-                >
-                  {scenario.upside === null
-                    ? "no price"
-                    : `${scenario.upside >= 0 ? "+" : ""}${(scenario.upside * 100).toFixed(1)}%`}
-                </div>
-              </button>
-            ))}
-          </div>
+          <ValuationSummary
+            result={outcome.result}
+            scenarios={scenarioPrices}
+            active={active}
+            onSelect={setActive}
+          />
 
           <WaccPanel
             inputs={waccInputs}

@@ -218,10 +218,3 @@ export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot
 
   return base;
 }
-
-/** Whole days between a balance-sheet date and a price date. */
-export function stalenessDays(asOf: string, against: Date = new Date()): number {
-  const asOfMs = Date.parse(`${asOf}T00:00:00Z`);
-  if (!Number.isFinite(asOfMs)) return 0;
-  return Math.max(0, Math.round((against.getTime() - asOfMs) / 86_400_000));
-}

@@ -53,39 +53,67 @@ export default async function OverviewPage({ params }: { params: Promise<{ ticke
   // window length, so the label matches the years actually measured.
   const revenueCagr = cagr(revenueSeries);
 
-  const headline = [
-    { label: "Revenue (FY)", value: formatCurrency(fact("revenue")) },
+  // EBIT plus depreciation and amortization, both as reported. Null unless both
+  // are present, so a partial figure is never shown as EBITDA.
+  const ebit = fact("operatingIncome");
+  const da = fact("depreciationAmortization");
+  const ebitda = ebit !== null && da !== null ? ebit + da : null;
+
+  // Two tiers: scale and profitability lead, capital structure and returns
+  // follow. Giving every figure the same weight made the page a wall of
+  // equally-loud numbers with no reading order.
+  const primary = [
+    { label: "Revenue", value: formatCurrency(fact("revenue")) },
+    { label: "EBITDA", value: formatCurrency(ebitda) },
     { label: "Net Income", value: formatCurrency(fact("netIncome")) },
-    { label: "Operating Margin", value: formatMetric(metricValue("operatingMargin"), "percent") },
     { label: "Free Cash Flow", value: formatCurrency(fcfSeries.at(-1) ?? null) },
+  ];
+
+  const secondary = [
+    { label: "Operating Margin", value: formatMetric(metricValue("operatingMargin"), "percent") },
+    { label: "ROIC", value: formatMetric(metricValue("roic"), "percent") },
     { label: "Return on Equity", value: formatMetric(metricValue("roe"), "percent") },
-    { label: "Enterprise Value", value: formatCurrency(enterpriseValue) },
-    { label: "Net Debt", value: formatMetric(metricValue("netDebt"), "currency") },
     {
-      label: revenueCagr.value === null ? "Revenue CAGR" : `Revenue CAGR (${revenueCagr.years}y)`,
+      label: revenueCagr.value === null ? "Revenue CAGR" : `Revenue CAGR ${revenueCagr.years}y`,
       value: revenueCagr.value === null ? "—" : formatPercent(revenueCagr.value),
     },
+    { label: "Enterprise Value", value: formatCurrency(enterpriseValue) },
+    { label: "Net Debt", value: formatMetric(metricValue("netDebt"), "currency") },
   ];
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-5">
       <section>
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
-          {headline.map((item) => (
-            <div key={item.label} className="bg-raised px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wide text-ink-faint">{item.label}</div>
-              <div className="tabular mt-1 text-[19px] font-semibold">{item.value}</div>
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded border border-border bg-border sm:grid-cols-4">
+          {primary.map((item) => (
+            <div key={item.label} className="bg-raised px-3.5 py-2.5">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-ink-faint">
+                {item.label}
+              </div>
+              <div className="tabular mt-1 text-[19px] font-semibold leading-none">{item.value}</div>
             </div>
           ))}
         </div>
-        <p className="mt-2 text-[11.5px] text-ink-faint">
-          Fiscal year ended {formatDate(financials.annual.at(-1)?.end)} · Market cap{" "}
+
+        <dl className="mt-2 grid grid-cols-2 gap-px overflow-hidden rounded border border-border bg-border sm:grid-cols-3 lg:grid-cols-6">
+          {secondary.map((item) => (
+            <div key={item.label} className="bg-raised px-3.5 py-2">
+              <dt className="text-[10px] font-medium uppercase tracking-wider text-ink-faint">
+                {item.label}
+              </dt>
+              <dd className="tabular mt-0.5 text-[14px] font-semibold leading-none">{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <p className="mt-2 text-[11px] text-ink-faint">
+          FY ended {formatDate(financials.annual.at(-1)?.end)} · market cap{" "}
           {formatCurrency(marketCap)}
           {prices ? ` · ${prices.source}` : " · price data unavailable"}
         </p>
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-2">
+      <section className="grid gap-4 lg:grid-cols-2">
         <Panel title="Revenue & Net Income" note={`Last ${recent.length} fiscal years`}>
           <StaticChart
             categories={recent.map((k) => `FY${k}`)}
@@ -165,9 +193,9 @@ function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-raised p-4">
+    <div className="rounded border border-border bg-raised p-3">
       <div className="mb-1 flex items-baseline justify-between gap-3">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">{title}</h2>
         {note && <span className="text-[11px] text-ink-faint">{note}</span>}
       </div>
       {children}

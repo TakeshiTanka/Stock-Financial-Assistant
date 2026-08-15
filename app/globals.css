@@ -1,37 +1,67 @@
 @import "tailwindcss";
 
+/**
+ * Design tokens.
+ *
+ * Three surface levels only — page, sunken panel, raised card — so depth reads
+ * as structure rather than decoration. Text is a four-step ramp, and semantic
+ * colors are reserved for meaning (direction, warning, disabled) and never used
+ * as accents.
+ */
 @theme {
+  /* Surfaces */
   --color-canvas: #ffffff;
-  --color-surface: #f7f8fa;
+  --color-surface: #f6f7f9;
   --color-raised: #ffffff;
-  --color-border: #e3e6ea;
-  --color-border-strong: #cfd4da;
+  --color-border: #e4e7eb;
+  --color-border-strong: #cdd2d9;
+
+  /* Text ramp */
   --color-ink: #10131a;
+  --color-ink-secondary: #3f4753;
   --color-ink-muted: #5b6472;
-  --color-ink-faint: #8b94a3;
+  --color-ink-faint: #8a94a3;
+
+  /* Semantic */
   --color-accent: #1a56db;
   --color-accent-soft: #eaf0fd;
   --color-positive: #067647;
   --color-negative: #b42318;
+  --color-warning: #b54708;
+  --color-disabled: #a4acb8;
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* Spacing scale: micro, control, row, card, section, major, page. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
 }
 
 @media (prefers-color-scheme: dark) {
   @theme {
-    --color-canvas: #0d1117;
-    --color-surface: #131922;
-    --color-raised: #171e29;
-    --color-border: #242c38;
+    --color-canvas: #0b0e13;
+    --color-surface: #121722;
+    --color-raised: #161c28;
+    --color-border: #232b39;
     --color-border-strong: #333d4d;
-    --color-ink: #e8ecf2;
-    --color-ink-muted: #9aa5b5;
-    --color-ink-faint: #6b7688;
+
+    --color-ink: #e9edf3;
+    --color-ink-secondary: #b9c2cf;
+    --color-ink-muted: #8b95a5;
+    --color-ink-faint: #646e7e;
+
     --color-accent: #6b9bff;
-    --color-accent-soft: #182338;
+    --color-accent-soft: #16203200;
     --color-positive: #3dd68c;
     --color-negative: #f97066;
+    --color-warning: #f79009;
+    --color-disabled: #4a5361;
   }
 }
 
@@ -43,7 +73,9 @@ body {
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  font-size: 13px;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /* Financial tables only read correctly when digits share a column width. */
@@ -56,7 +88,31 @@ body {
 .sticky-col {
   position: sticky;
   left: 0;
+  z-index: 1;
   background: var(--color-raised);
+}
+
+/* Year headers stay visible while scrolling a long statement. */
+.sticky-head th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-surface);
+}
+.sticky-head th.sticky-col {
+  z-index: 3;
+}
+
+/* Row hover is a readability aid on wide tables, not decoration. */
+.data-row:hover {
+  background: color-mix(in srgb, var(--color-accent) 4%, transparent);
+}
+
+/* A consistent, visible focus ring — never removed for aesthetics. */
+:where(a, button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar {
@@ -69,4 +125,7 @@ body {
 ::-webkit-scrollbar-thumb {
   background: var(--color-border-strong);
   border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink-faint);
 }

@@ -10,6 +10,7 @@
  * absolute USD, and outflows are entered positive and subtracted here.
  */
 
+import { formatCompact, formatCurrency, formatPercent, formatPrice } from "@/lib/format";
 import { applicabilityLabel } from "./classification";
 import { fromValue, type ProvenanceEntry } from "@/lib/provenance";
 import { MIN_WACC_SPREAD, computeTerminalValue, diagnoseTerminalReliance } from "./terminal";
@@ -23,51 +24,49 @@ import type {
   MissingInput,
 } from "./types";
 
-const usd = (n: number | null) =>
-  n === null ? "—" : `$${(n / 1e9).toFixed(2)}B`;
-const pct = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(2)}%`);
+
 
 /** Audit trail for the figures this model was built on. */
 function buildProvenance(anchor: DcfAnchor, assumptions: DcfAssumptions): ProvenanceEntry[] {
   const period = anchor.baseFiscalYear ? `FY${anchor.baseFiscalYear}` : undefined;
   return [
     fromValue("Base revenue", anchor.baseRevenue, "reported", {
-      formatted: usd(anchor.baseRevenue),
+      formatted: formatCurrency(anchor.baseRevenue),
       period,
       asOf: anchor.basePeriodEnd ?? undefined,
     }),
     fromValue("Total debt", anchor.totalDebt, "reported", {
-      formatted: usd(anchor.totalDebt),
+      formatted: formatCurrency(anchor.totalDebt),
       asOf: anchor.balanceSheetDate ?? undefined,
       period: anchor.balanceSheetForm ?? undefined,
     }),
     fromValue("Cash & investments", anchor.cashAndInvestments, "reported", {
-      formatted: usd(anchor.cashAndInvestments),
+      formatted: formatCurrency(anchor.cashAndInvestments),
       asOf: anchor.balanceSheetDate ?? undefined,
       period: anchor.balanceSheetForm ?? undefined,
     }),
     fromValue("Net debt", anchor.netDebt, "calculated", {
-      formatted: usd(anchor.netDebt),
+      formatted: formatCurrency(anchor.netDebt),
       derivation: "Total debt − cash and short-term investments",
       asOf: anchor.balanceSheetDate ?? undefined,
     }),
     fromValue("Noncontrolling interests", anchor.minorityInterest, "reported", {
-      formatted: usd(anchor.minorityInterest),
+      formatted: formatCurrency(anchor.minorityInterest),
       asOf: anchor.balanceSheetDate ?? undefined,
     }),
     fromValue("Diluted shares", anchor.dilutedShares, "reported", {
-      formatted: anchor.dilutedShares === null ? "—" : `${(anchor.dilutedShares / 1e9).toFixed(3)}B`,
+      formatted: formatCompact(anchor.dilutedShares, 3),
       unit: "shares",
       derivation: "Weighted-average diluted shares from the income statement",
       period,
     }),
     fromValue("Stock price", anchor.currentPrice, "marketData", {
-      formatted: anchor.currentPrice === null ? "—" : `$${anchor.currentPrice.toFixed(2)}`,
+      formatted: formatPrice(anchor.currentPrice),
       unit: "perShare",
       asOf: anchor.priceDate ?? undefined,
     }),
     fromValue("WACC", assumptions.wacc, assumptions.waccMode === "custom" ? "userEntered" : "calculated", {
-      formatted: pct(assumptions.wacc),
+      formatted: formatPercent(assumptions.wacc, 2),
       unit: "percent",
       derivation:
         assumptions.waccMode === "custom"
@@ -76,7 +75,7 @@ function buildProvenance(anchor: DcfAnchor, assumptions: DcfAssumptions): Proven
     }),
     assumptions.terminalMethod === "perpetuityGrowth"
       ? fromValue("Terminal growth", assumptions.terminalGrowth, "userEntered", {
-          formatted: pct(assumptions.terminalGrowth),
+          formatted: formatPercent(assumptions.terminalGrowth, 2),
           unit: "percent",
         })
       : fromValue("Exit multiple", assumptions.exitMultiple, "userEntered", {
@@ -280,7 +279,7 @@ function collectWarnings(
       code: "net-cash",
       severity: "info",
       message:
-        `Net cash position of ${Math.abs(result.netDebt / 1e9).toFixed(2)}B — cash and short-term ` +
+        `Net cash position of ${formatCurrency(Math.abs(result.netDebt))} — cash and short-term ` +
         `investments exceed total debt, so equity value is above enterprise value.`,
     });
   }

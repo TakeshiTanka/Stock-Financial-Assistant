@@ -1,51 +1,73 @@
 "use client";
 
+import { useState } from "react";
 import type { DcfWarning, MissingInput } from "@/lib/valuation/types";
 
 /**
- * Explains why a model could not be built.
+ * Shown instead of a valuation, never alongside a partial one.
  *
- * Shown instead of a valuation, never alongside a partial one — a DCF with an
- * assumed-zero share count or an assumed-zero debt balance produces a confident
- * number that is wrong, which is worse than no number at all.
+ * A DCF built on an assumed share count or debt balance produces a confident
+ * wrong number, which is worse than no number. The headline states what is
+ * unavailable in plain terms; the resolver's own explanation and the underlying
+ * concept sit behind a disclosure, since a raw line-item name is a diagnostic
+ * rather than an answer.
  */
 export function MissingInputs({
   missing,
   warnings,
-  companyName,
 }: {
   missing: MissingInput[];
   warnings: DcfWarning[];
-  companyName: string;
+  companyName?: string;
 }) {
+  const [showDetail, setShowDetail] = useState(false);
+  const primary = missing[0];
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {warnings.map((warning) => (
         <WarningBanner key={warning.code} warning={warning} />
       ))}
 
-      <div className="rounded-lg border border-border bg-raised p-5">
-        <h2 className="text-[15px] font-semibold">This model cannot be built</h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-ink-muted">
-          {companyName} is missing {missing.length === 1 ? "an input" : "inputs"} the DCF requires.
-          Rather than substituting zeros, which would produce a confident but meaningless valuation,
-          the gaps are listed below.
+      <section className="rounded border border-border bg-raised px-4 py-3.5">
+        <h2 className="text-[13px] font-semibold">DCF unavailable</h2>
+        <p className="mt-1 max-w-xl text-[12.5px] leading-relaxed text-ink-muted">
+          {primary?.reason ?? "A required input could not be resolved from the latest filings."}
         </p>
 
-        <ul className="mt-4 space-y-3">
-          {missing.map((item) => (
-            <li key={item.field} className="border-l-2 border-negative pl-3">
-              <div className="text-[13px] font-medium">{item.label}</div>
-              <div className="mt-0.5 text-[12.5px] leading-relaxed text-ink-muted">{item.reason}</div>
-              {item.lineItem && (
-                <div className="mt-1 font-mono text-[11px] text-ink-faint">
-                  missing line item: {item.lineItem}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
+        {missing.length > 1 && (
+          <p className="mt-1.5 text-[11.5px] text-ink-faint">
+            {missing.length - 1} further input{missing.length === 2 ? "" : "s"} also unresolved.
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setShowDetail((v) => !v)}
+          aria-expanded={showDetail}
+          className="mt-3 text-[12px] text-accent transition-opacity hover:opacity-80"
+        >
+          {showDetail ? "Hide diagnostics" : "View diagnostics"}
+        </button>
+
+        {showDetail && (
+          <dl className="mt-3 space-y-2.5 border-t border-border pt-3">
+            {missing.map((item) => (
+              <div key={item.field}>
+                <dt className="text-[12px] font-medium">{item.label}</dt>
+                <dd className="mt-0.5 text-[11.5px] leading-relaxed text-ink-muted">
+                  {item.reason}
+                  {item.lineItem && (
+                    <span className="ml-1 font-mono text-[10.5px] text-ink-faint">
+                      ({item.lineItem})
+                    </span>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
     </div>
   );
 }
@@ -53,17 +75,13 @@ export function MissingInputs({
 export function WarningBanner({ warning }: { warning: DcfWarning }) {
   const styles =
     warning.severity === "severe"
-      ? "border-negative/40 bg-negative/5 text-negative"
+      ? "border-negative/30 bg-negative/5 text-negative"
       : warning.severity === "caution"
-        ? "border-border-strong bg-surface text-ink"
+        ? "border-warning/30 bg-warning/5 text-warning"
         : "border-border bg-surface text-ink-muted";
 
-  const prefix =
-    warning.severity === "severe" ? "Caution" : warning.severity === "caution" ? "Note" : "FYI";
-
   return (
-    <div className={`rounded-lg border px-4 py-2.5 text-[12.5px] leading-relaxed ${styles}`}>
-      <span className="font-semibold">{prefix}: </span>
+    <div className={`rounded border px-3 py-2 text-[11.5px] leading-relaxed ${styles}`}>
       {warning.message}
     </div>
   );
