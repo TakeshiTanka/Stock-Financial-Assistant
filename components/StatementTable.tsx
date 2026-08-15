@@ -1,6 +1,6 @@
 import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
 import { formatLineItem } from "@/lib/format";
-import { fromFact } from "@/lib/provenance";
+import { resolveQuality } from "@/lib/provenance";
 import { conceptsFor } from "@/lib/sec/concepts";
 import type { Financials, Statement } from "@/lib/types";
 
@@ -23,7 +23,7 @@ export function StatementTable({
   limit: number;
 }) {
   const periods = (basis === "annual" ? financials.annual : financials.quarterly).slice(-limit);
-  const cik = financials.profile.cik;
+  const ticker = financials.profile.ticker;
   const concepts = conceptsFor(statement);
   const prefix = basis === "annual" ? "" : "Q:";
 
@@ -73,20 +73,12 @@ export function StatementTable({
                 <td key={i} className="tabular px-3 py-1.5 text-right">
                   <ProvenanceCell
                     formatted={formatLineItem(cell?.value, concept.unit)}
-                    entry={fromFact(concept.label, cell ?? undefined, {
-                      formatted: formatLineItem(cell?.value, concept.unit),
-                      unit:
-                        concept.unit === "USD/shares"
-                          ? "perShare"
-                          : concept.unit === "shares"
-                            ? "shares"
-                            : "USD",
-                      lineItem: concept.key,
-                      period: periods[i],
-                      periodLabel:
-                        basis === "annual" ? `FY${periods[i].fiscalYear}` : periods[i].key,
-                      cik,
-                    })}
+                    quality={resolveQuality(concept.key, cell ?? undefined).quality}
+                    query={{
+                      ticker,
+                      period: `${prefix}${periods[i].key}`,
+                      item: concept.key,
+                    }}
                   />
                 </td>
               ))}

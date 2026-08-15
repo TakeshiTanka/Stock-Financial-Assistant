@@ -9,28 +9,36 @@ import {
   SOURCE_LABELS,
   type CalculationLineage,
   type ProvenanceEntry,
+  type QualityStatus,
 } from "@/lib/provenance";
 
 /**
  * The one provenance surface.
  *
- * Every table that shows a financial number uses this rather than growing its
- * own detail panel, so statements, ratios and valuation all explain themselves
- * the same way. A cell renders only a quality mark; the full record appears on
- * click, keeping dense tables dense.
+ * Every table that shows a financial number uses this, so statements, ratios
+ * and valuation all explain themselves the same way.
+ *
+ * The record is fetched when the cell is opened rather than embedded in the
+ * page. Statement and ratio tables render hundreds of cells; shipping each
+ * one's audit trail up front cost 600KB on ratios and 443KB on financials, for
+ * detail almost none of which is ever viewed. Cells now carry identifiers only.
  */
 export function ProvenanceCell({
   formatted,
-  entry,
-  lineage,
-  align = "right",
+  quality,
+  query,
 }: {
   formatted: string;
-  entry?: ProvenanceEntry;
-  lineage?: CalculationLineage;
-  align?: "left" | "right";
+  /** Known without a fetch, so the cell can show its marker immediately. */
+  quality: QualityStatus;
+  /** Identifies the cell to the provenance endpoint. */
+  query: { ticker: string; period: string; item?: string; metric?: string };
 }) {
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<{ entry?: ProvenanceEntry; lineage?: CalculationLineage } | null>(
+    null,
+  );
+  const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
@@ -49,34 +57,52 @@ export function ProvenanceCell({
     };
   }, [open]);
 
-  const quality = entry?.quality ?? (lineage ? "reconstructed" : "missing");
-  const mark = lineage ? "" : QUALITY_MARKS[quality];
-  const hasDetail = Boolean(entry || lineage);
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    // Fetched once per cell and kept for the life of the page.
+    if (!next || detail || failed) return;
+
+    const params = new URLSearchParams({ ticker: query.ticker, period: query.period });
+    if (query.item) params.set("item", query.item);
+    if (query.metric) params.set("metric", query.metric);
+
+    try {
+      const res = await fetch(`/api/provenance?${params}`);
+      if (!res.ok) throw new Error(String(res.status));
+      setDetail(await res.json());
+    } catch {
+      setFailed(true);
+    }
+  }
+
+  const mark = QUALITY_MARKS[quality];
 
   return (
     <span ref={ref} className="relative inline-block">
       <button
         type="button"
-        disabled={!hasDetail}
-        onClick={() => setOpen((v) => !v)}
-        title={hasDetail ? "Show where this number came from" : undefined}
-        className={`tabular ${
-          hasDetail
-            ? "cursor-pointer underline decoration-dotted decoration-border-strong underline-offset-4 hover:decoration-accent"
-            : "cursor-default"
-        } ${open ? "text-accent" : ""}`}
+        onClick={toggle}
+        title="Show where this number came from"
+        className={`tabular cursor-pointer underline decoration-dotted decoration-border-strong underline-offset-4 hover:decoration-accent ${
+          open ? "text-accent" : ""
+        }`}
       >
         {formatted}
         {mark && <span className="ml-0.5 align-super text-[9px] text-ink-faint">{mark}</span>}
       </button>
 
       {open && (
-        <div
-          className={`absolute z-50 mt-1 w-[330px] rounded-lg border border-border bg-raised p-3 text-left shadow-lg ${
-            align === "right" ? "right-0" : "left-0"
-          }`}
-        >
-          {lineage ? <LineageBody lineage={lineage} /> : entry ? <EntryBody entry={entry} /> : null}
+        <div className="absolute right-0 z-50 mt-1 w-[330px] rounded-lg border border-border bg-raised p-3 text-left shadow-lg">
+          {failed ? (
+            <p className="text-[12px] text-ink-muted">Could not load the source record.</p>
+          ) : !detail ? (
+            <p className="text-[12px] text-ink-muted">Loading source…</p>
+          ) : detail.lineage ? (
+            <LineageBody lineage={detail.lineage} />
+          ) : detail.entry ? (
+            <EntryBody entry={detail.entry} />
+          ) : null}
         </div>
       )}
     </span>

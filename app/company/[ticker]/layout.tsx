@@ -17,7 +17,9 @@ export const revalidate = 3600;
 
 export async function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
-  return { title: `${ticker.toUpperCase()} — Equity Research` };
+  // Just the ticker — the root layout's template appends the app name, and
+  // repeating it here produced "AAPL — Equity Research · Equity Research".
+  return { title: ticker.toUpperCase() };
 }
 
 export default async function CompanyLayout({

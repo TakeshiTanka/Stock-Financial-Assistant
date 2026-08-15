@@ -1,7 +1,7 @@
 import { ProvenanceCell } from "@/components/provenance/ProvenanceDetail";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
-import { buildMetricLineage } from "@/lib/lineage";
-import { metricGroups } from "@/lib/metrics";
+import { formatMetric } from "@/lib/format";
+import { computeMetricSeries, metricGroups } from "@/lib/metrics";
 
 /**
  * Serve this route from the host's cache for an hour before regenerating.
@@ -20,6 +20,7 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
   const { financials } = await loadCompanyOrNotFound(ticker);
 
   const periods = financials.annual.slice(-10);
+  const periodKeys = periods.map((p) => p.key);
   const groups = metricGroups();
 
   return (
@@ -30,18 +31,15 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
       </p>
 
       {groups.map(({ group, metrics }) => {
-        // Lineage is built once per cell and carries both the value and the
-        // provenance of every input, so the table renders no arithmetic itself.
+        // Only the values are computed here. Each cell's calculation lineage is
+        // fetched when opened, keeping hundreds of unopened audit trails out of
+        // the page payload.
         const rows = metrics
           .map((metric) => ({
             metric,
-            lineages: periods.map((period, i) =>
-              buildMetricLineage(metric, financials.facts, period, i > 0 ? periods[i - 1] : null, {
-                cik: financials.profile.cik,
-              }),
-            ),
+            values: computeMetricSeries(metric, financials.facts, periodKeys),
           }))
-          .filter((row) => row.lineages.some((l) => l.value !== null));
+          .filter((row) => row.values.some((v) => v !== null));
 
         if (!rows.length) return null;
 
@@ -63,14 +61,22 @@ export default async function RatiosPage({ params }: { params: Promise<{ ticker:
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ metric, lineages }) => (
+                  {rows.map(({ metric, values }) => (
                     <tr key={metric.key} className="border-b border-border last:border-0">
                       <td className="sticky-col px-3 py-1.5" title={metric.description}>
                         {metric.label}
                       </td>
-                      {lineages.map((lineage, i) => (
+                      {values.map((value, i) => (
                         <td key={i} className="tabular px-3 py-1.5 text-right">
-                          <ProvenanceCell formatted={lineage.formatted} lineage={lineage} />
+                          <ProvenanceCell
+                            formatted={formatMetric(value, metric.format)}
+                            quality={value === null ? "missing" : "reconstructed"}
+                            query={{
+                              ticker: financials.profile.ticker,
+                              period: periods[i].key,
+                              metric: metric.key,
+                            }}
+                          />
                         </td>
                       ))}
                     </tr>
