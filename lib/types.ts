@@ -68,7 +68,14 @@ export type LineItemKey =
   | "depreciationAmortization"
   | "stockBasedCompensation"
   | "dividendsPaid"
-  | "buybacks";
+  | "buybacks"
+  | "acquisitions"
+  | "debtIssuedLongTerm"
+  | "debtIssuedShortTerm"
+  | "debtIssuedAggregate"
+  | "debtRepaidLongTerm"
+  | "debtRepaidShortTerm"
+  | "debtRepaidAggregate";
 
 export type Statement = "income" | "balance" | "cashflow";
 

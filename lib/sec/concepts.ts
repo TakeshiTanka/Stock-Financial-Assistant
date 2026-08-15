@@ -472,7 +472,132 @@ export const CONCEPTS: ConceptDef[] = [
     taxonomy: "us-gaap",
     cumulative: true,
     depth: 1,
+    // Cash actually paid to repurchase stock. Deliberately not
+    // TreasuryStockValueAcquired... , which is a balance-sheet movement and
+    // includes shares withheld to settle employee tax obligations — never a
+    // capital-allocation decision.
     tags: ["PaymentsForRepurchaseOfCommonStock"],
+  },
+  {
+    key: "acquisitions",
+    label: "Acquisitions, Net of Cash Acquired",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    // Business combinations only. Purchases of securities and other investments
+    // are a treasury operation, not capital deployed into the business, and
+    // conflating them would make a company parking cash in bonds look like a
+    // serial acquirer. `NetOfCashAcquired` is preferred because it is what the
+    // great majority of filers tag; the gross variant follows for the rest, and
+    // the difference is disclosed rather than smoothed over.
+    tags: [
+      "PaymentsToAcquireBusinessesNetOfCashAcquired",
+      "PaymentsToAcquireBusinessesGross",
+      "PaymentsToAcquireBusinessTwoNetOfCashAcquired",
+    ],
+  },
+  /*
+   * Debt issuance and repayment are split by maturity rather than resolved from
+   * one list, because most filers do not report a single aggregate.
+   *
+   * Amazon reports long-term and short-term repayments separately and its
+   * aggregate `RepaymentsOfDebt` stopped being used years ago, so a
+   * priority-ordered single concept would have silently returned a stale
+   * partial figure. Summing every matching tag instead would double count any
+   * filer that reports both an aggregate and its parts.
+   *
+   * The resolution is two disjoint buckets — long-term and short-term — each
+   * resolved by tag priority, with a whole-debt aggregate available only when
+   * neither bucket reports. `lib/capital-allocation.ts` combines them.
+   *
+   * Net tags such as `ProceedsFromRepaymentsOfShortTermDebt...` are excluded
+   * from every bucket: they net issuance against repayment and belong to
+   * neither line. `ProceedsFromSaleOfAvailableForSaleSecuritiesDebt` is
+   * excluded for a different reason — it is a securities sale, not borrowing.
+   */
+  {
+    key: "debtIssuedLongTerm",
+    label: "Long-Term Debt Issued",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: [
+      "ProceedsFromIssuanceOfLongTermDebt",
+      "ProceedsFromIssuanceOfLongTermDebtAndCapitalSecuritiesNet",
+      "ProceedsFromDebtMaturingInMoreThanThreeMonths",
+      "ProceedsFromDebtNetOfIssuanceCosts",
+      "ProceedsFromIssuanceOfSeniorLongTermDebt",
+      "ProceedsFromIssuanceOfUnsecuredDebt",
+    ],
+  },
+  {
+    key: "debtIssuedShortTerm",
+    label: "Short-Term Debt Issued",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: [
+      "ProceedsFromShortTermDebt",
+      "ProceedsFromIssuanceOfCommercialPaper",
+      "ProceedsFromLinesOfCredit",
+      "ProceedsFromNotesPayable",
+    ],
+  },
+  {
+    key: "debtIssuedAggregate",
+    label: "Debt Issued (Aggregate)",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: ["ProceedsFromIssuanceOfDebt"],
+  },
+  {
+    key: "debtRepaidLongTerm",
+    label: "Long-Term Debt Repaid",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: [
+      "RepaymentsOfLongTermDebt",
+      "RepaymentsOfDebtMaturingInMoreThanThreeMonths",
+      "RepaymentsOfSeniorDebt",
+      "RepaymentsOfLongTermDebtAndCapitalSecurities",
+    ],
+  },
+  {
+    key: "debtRepaidShortTerm",
+    label: "Short-Term Debt Repaid",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: [
+      "RepaymentsOfShortTermDebt",
+      "RepaymentsOfCommercialPaper",
+      "RepaymentsOfLinesOfCredit",
+      "RepaymentsOfNotesPayable",
+    ],
+  },
+  {
+    key: "debtRepaidAggregate",
+    label: "Debt Repaid (Aggregate)",
+    statement: "cashflow",
+    kind: "duration",
+    taxonomy: "us-gaap",
+    cumulative: true,
+    depth: 1,
+    tags: ["RepaymentsOfDebt"],
   },
 ];
 

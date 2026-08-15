@@ -73,7 +73,7 @@ async function main() {
         ),
       );
 
-      const [, studioMs] = await time(() => buildSeriesCatalog(fin, data.prices?.splits ?? null));
+      const [, studioMs] = await time(() => buildSeriesCatalog(fin, data.prices?.splits ?? null, data.marketCap));
 
       const [dcfBits, dcfMs] = await time(() => {
         const anchor = buildAnchor(data);

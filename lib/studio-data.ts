@@ -1,4 +1,10 @@
 import type { SeriesUnit } from "@/lib/chart-theme";
+import {
+  CAPITAL_USES,
+  CAPITAL_USE_LABELS,
+  buildCapitalAllocation,
+  type CapitalAllocationYear,
+} from "@/lib/capital-allocation";
 import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
 import { METRICS, computeMetricSeries, shareBasisOf, type MetricFormat } from "@/lib/metrics";
 import { CONCEPTS } from "@/lib/sec/concepts";
@@ -49,6 +55,7 @@ function unitForMetric(format: MetricFormat): SeriesUnit {
 export function buildSeriesCatalog(
   financials: Financials,
   splits: SplitEvent[] | null = null,
+  marketCap: number | null = null,
 ): SeriesCatalog {
   const annualPeriods = financials.annual.map((p) => p.key);
   const quarterlyPeriods = financials.quarterly.map((p) => p.key);
@@ -121,6 +128,69 @@ export function buildSeriesCatalog(
     restate(shareCountItems, adjustShareCount, "ratio");
   }
 
+  // Capital allocation joins the catalog through the same canonical resolver
+  // the Capital tab uses, rather than a second set of formulas written for
+  // charting. Annual only: these are financing and investing flows, and a
+  // quarterly buyback yield struck on an annual market cap would be nonsense.
+  const allocation = buildCapitalAllocation(financials, { marketCap, limit: annualPeriods.length });
+  const byPeriod = new Map(allocation.years.map((year) => [year.periodKey, year]));
+  interface AllocationSeries {
+    key: string;
+    label: string;
+    unit: SeriesUnit;
+    read: (year: CapitalAllocationYear) => number | null;
+  }
+
+  const allocationSeries: AllocationSeries[] = [
+    ...CAPITAL_USES.map((use) => ({
+      key: `capital:${use}`,
+      label: CAPITAL_USE_LABELS[use],
+      unit: "currency" as SeriesUnit,
+      read: (year: CapitalAllocationYear) => year.uses[use],
+    })),
+    {
+      key: "capital:capitalReturn",
+      label: "Capital Returned to Shareholders",
+      unit: "currency",
+      read: (year) => year.capitalReturn,
+    },
+    {
+      key: "capital:capexToRevenue",
+      label: "Capex / Revenue",
+      unit: "percent",
+      read: (year) => year.capexToRevenue,
+    },
+    {
+      key: "capital:buybackYield",
+      label: "Buyback Yield",
+      unit: "percent",
+      read: (year) => year.buybackYield,
+    },
+    {
+      key: "capital:capitalReturnYield",
+      label: "Capital Return Yield",
+      unit: "percent",
+      read: (year) => year.capitalReturnYield,
+    },
+  ];
+
+  for (const series of allocationSeries) {
+    const annual = annualPeriods.map((period) => {
+      const year = byPeriod.get(period);
+      return year ? series.read(year) : null;
+    });
+    if (annual.every((v) => v === null)) continue;
+    entries.push({
+      key: series.key,
+      label: series.label,
+      group: "Capital Allocation",
+      unit: series.unit,
+      annual,
+      // Empty rather than absent: the series exists, but not on this basis.
+      quarterly: quarterlyPeriods.map(() => null),
+    });
+  }
+
   for (const metric of METRICS) {
     const annual = computeMetricSeries(metric, financials.facts, annualPeriods, basis);
     const quarterly = computeMetricSeries(
@@ -154,4 +224,5 @@ export const CATALOG_GROUP_ORDER = [
   "Returns",
   "Liquidity & Leverage",
   "Per Share",
+  "Capital Allocation",
 ];

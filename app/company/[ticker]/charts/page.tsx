@@ -16,8 +16,8 @@ export const revalidate = 3600;
 
 export default async function ChartsPage({ params }: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await params;
-  const { financials, prices } = await loadCompanyOrNotFound(ticker);
-  const catalog = buildSeriesCatalog(financials, prices?.splits ?? null);
+  const { financials, prices, marketCap } = await loadCompanyOrNotFound(ticker);
+  const catalog = buildSeriesCatalog(financials, prices?.splits ?? null, marketCap);
 
   return (
     <ChartStudio

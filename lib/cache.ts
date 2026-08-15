@@ -29,7 +29,7 @@ const CACHE_DIR = process.env.VERCEL
  * the normalizer leaves yesterday's differently-shaped JSON in place and the app
  * quietly serves stale results that no longer match the code.
  */
-export const CACHE_VERSION = "v3";
+export const CACHE_VERSION = "v5";
 
 async function ensureDir(dir: string) {
   await fs.mkdir(dir, { recursive: true });
