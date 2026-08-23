@@ -8,9 +8,21 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import type { SplitEvent } from "../lib/corporate-actions";
 import { buildMetricLineage } from "../lib/lineage";
-import { METRIC_BY_KEY, UNADJUSTED_BASIS, computeMetricWithLineage } from "../lib/metrics";
-import { fromFact, fromValue, resolveQuality } from "../lib/provenance";
+import {
+  METRIC_BY_KEY,
+  UNADJUSTED_BASIS,
+  computeMetricWithLineage,
+  shareBasisOf,
+} from "../lib/metrics";
+import {
+  fromFact,
+  fromValue,
+  provenanceQualityDescription,
+  provenanceQualityLabel,
+  resolveQuality,
+} from "../lib/provenance";
 import { CONCEPT_BY_KEY } from "../lib/sec/concepts";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
 import type { FactValue, Financials } from "../lib/types";
@@ -24,7 +36,31 @@ function load(ticker: string): Pick<Financials, "annual" | "quarterly" | "facts"
   return normalizeCompanyFacts(raw);
 }
 
+const split = (date: string, numerator: number, denominator = 1): SplitEvent => ({
+  date,
+  numerator,
+  denominator,
+  factor: numerator / denominator,
+  source: "test market data",
+});
+
+function dayAfter(iso: string): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
 describe("quality status resolution", () => {
+  it("labels market observations without claiming they came from a filing", () => {
+    const entry = fromValue("Price", 100, "marketData", {
+      formatted: "$100.00",
+      asOf: "2026-01-02",
+    });
+    assert.equal(provenanceQualityLabel(entry), "Market data");
+    assert.match(provenanceQualityDescription(entry), /market-data provider/);
+    assert.doesNotMatch(provenanceQualityDescription(entry), /filing/);
+  });
+
   it("marks a primary-tag fact as directly reported", () => {
     const concept = CONCEPT_BY_KEY.get("revenue")!;
     const fact: FactValue = { value: 100, tag: concept.tags[0], form: "10-K" };
@@ -230,6 +266,62 @@ describe("calculation lineage", () => {
       assert.ok(gross);
       assert.ok(["directReported", "reconstructed"].includes(gross!.quality));
     }
+  });
+
+  it("traces a split-adjusted share count from the SEC fact to the analytical value", () => {
+    const fin = load("AAPL");
+    const period = fin.annual.at(-3)!;
+    const following = fin.annual.at(-2)!;
+    const splits = [split(dayAfter(period.end), 4), split(dayAfter(following.end), 10)];
+    const original = fin.facts.sharesDiluted?.[period.key]?.value;
+
+    const lineage = buildMetricLineage(
+      METRIC_BY_KEY.get("revenuePerShare")!,
+      fin.facts,
+      period,
+      null,
+      shareBasisOf(fin, splits),
+    );
+    const shares = lineage.inputs.find((input) => input.lineItem === "sharesDiluted")!;
+    const adjustment = shares.splitAdjustment!;
+
+    assert.ok(shares.concept, "the resolved XBRL concept is preserved");
+    assert.ok(shares.form, "the source form is preserved");
+    assert.ok(shares.accession, "the source accession is preserved");
+    assert.ok(shares.filed, "the filing date is preserved");
+    assert.equal(adjustment.operation, "multiply");
+    assert.equal(adjustment.reportedValue, original);
+    assert.equal(adjustment.factor, 40);
+    assert.equal(adjustment.adjustedValue, original! * 40);
+    assert.equal(adjustment.splits.length, 2);
+    assert.equal(adjustment.splits[0].source, "test market data");
+
+    const revenue = lineage.inputs.find((input) => input.lineItem === "revenue")!.value!;
+    assert.ok(Math.abs(lineage.value! - revenue / adjustment.adjustedValue!) < 1e-9);
+    assert.equal(fin.facts.sharesDiluted?.[period.key]?.value, original, "the SEC fact stays raw");
+  });
+
+  it("traces the inverse adjustment used by a reported per-share input", () => {
+    const fin = load("AAPL");
+    const periods = fin.annual.slice(-2);
+    const splitEvent = split(dayAfter(periods[0].end), 4);
+
+    const lineage = buildMetricLineage(
+      METRIC_BY_KEY.get("epsGrowth")!,
+      fin.facts,
+      periods[1],
+      periods[0],
+      shareBasisOf(fin, [splitEvent]),
+    );
+    const priorEps = lineage.inputs.find(
+      (input) => input.lineItem === "epsDiluted" && input.period === `FY${periods[0].fiscalYear}`,
+    )!;
+    const adjustment = priorEps.splitAdjustment!;
+
+    assert.equal(adjustment.operation, "divide");
+    assert.equal(adjustment.factor, 4);
+    assert.equal(adjustment.adjustedValue, adjustment.reportedValue! / 4);
+    assert.deepEqual(adjustment.splits, [splitEvent]);
   });
 });
 

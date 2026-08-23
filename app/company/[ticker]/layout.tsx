@@ -2,6 +2,7 @@ import { CompanyTabs } from "@/components/CompanyTabs";
 import { WatchlistButton } from "@/components/WatchlistButton";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatCurrency, formatDate, formatPercent, formatPrice } from "@/lib/format";
+import { companySectionMetadata } from "@/lib/metadata";
 
 /**
  * Serve this route from the host's cache for an hour before regenerating.
@@ -13,13 +14,12 @@ import { formatCurrency, formatDate, formatPercent, formatPrice } from "@/lib/fo
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+export const runtime = "nodejs";
+export const maxDuration = 30;
 
 
 export async function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
-  const { ticker } = await params;
-  // Just the ticker — the root layout's template appends the app name, and
-  // repeating it here produced "AAPL — Equity Research · Equity Research".
-  return { title: ticker.toUpperCase() };
+  return companySectionMetadata(params, "Financial Analysis");
 }
 
 export default async function CompanyLayout({
@@ -42,7 +42,7 @@ export default async function CompanyLayout({
       {/* Ticker and market figures share one baseline so the eye reads identity
           and price together; metadata sits beneath in a single muted line
           rather than claiming its own rows. */}
-      <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-border pb-3">
+      <header className="company-chrome flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-border pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="text-[24px] font-semibold leading-none tracking-tight">
@@ -74,8 +74,18 @@ export default async function CompanyLayout({
         </dl>
       </header>
 
+      {financials.stale && (
+        <p
+          role="status"
+          className="mt-3 border-l-2 border-warning bg-surface px-3 py-2 text-[11.5px] text-ink-muted"
+        >
+          SEC EDGAR is temporarily unavailable. Financial statements reflect the bounded cached
+          dataset assembled {formatDate(financials.fetchedAt)}.
+        </p>
+      )}
+
       <CompanyTabs ticker={symbol} />
-      <div className="pt-5">{children}</div>
+      <div className="company-content pt-5">{children}</div>
     </div>
   );
 }

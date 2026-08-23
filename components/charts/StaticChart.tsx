@@ -21,6 +21,8 @@ export function StaticChart({
   height = 260,
   title,
   labelEndpoints = false,
+  renderer = "canvas",
+  ariaLabel,
 }: {
   categories: string[];
   series: SeriesInput[];
@@ -28,6 +30,8 @@ export function StaticChart({
   height?: number;
   title?: string;
   labelEndpoints?: boolean;
+  renderer?: "canvas" | "svg";
+  ariaLabel?: string;
 }) {
   const option = useMemo(
     () =>
@@ -48,5 +52,13 @@ export function StaticChart({
 
   // The height must reach the DOM: ECharts sizes itself from the container, and
   // an unsized div renders nothing.
-  return <EChart option={option} className="w-full" style={{ height }} />;
+  return (
+    <EChart
+      option={option}
+      className="w-full"
+      style={{ height }}
+      renderer={renderer}
+      ariaLabel={ariaLabel ?? title ?? `${series.map((item) => item.name).join(", ")} chart`}
+    />
+  );
 }

@@ -62,7 +62,12 @@ export function WaccPanel({
 
           {mode === "custom" && (
             <div className="w-24">
-              <PercentInput value={activeWacc} onChange={onCustomChange} step={0.25} />
+              <PercentInput
+                value={activeWacc}
+                onChange={onCustomChange}
+                step={0.25}
+                ariaLabel="Custom WACC"
+              />
             </div>
           )}
         </div>

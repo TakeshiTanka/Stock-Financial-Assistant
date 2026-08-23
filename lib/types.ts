@@ -52,6 +52,7 @@ export type LineItemKey =
   | "accountsPayable"
   | "totalCurrentLiabilities"
   | "totalLiabilities"
+  | "totalDebt"
   | "shortTermDebt"
   | "longTermDebt"
   | "totalEquity"
@@ -79,6 +80,26 @@ export type LineItemKey =
 
 export type Statement = "income" | "balance" | "cashflow";
 
+/** One reported input consumed by a deterministic fact reconstruction. */
+export interface FactDerivationInput {
+  label: string;
+  period: string;
+  value: number;
+  tag: string;
+  start?: string;
+  end?: string;
+  form?: string;
+  filed?: string;
+  accession?: string;
+}
+
+/** Structured lineage for a normalized value reconstructed from reported facts. */
+export interface FactDerivation {
+  method: "ytdDifference" | "fiscalYearLessYtd";
+  formula: string;
+  inputs: FactDerivationInput[];
+}
+
 /** A value for one line item in one period, with provenance. */
 export interface FactValue {
   value: number;
@@ -93,10 +114,28 @@ export interface FactValue {
   accession?: string;
   /** True when we computed it rather than reading it directly from a filing. */
   derived?: boolean;
+  /** Reported facts and operation used to reconstruct this value. */
+  derivation?: FactDerivation;
 }
 
 /** Financial data for one company, organized as line item -> period key -> value. */
 export type FactTable = Partial<Record<LineItemKey, Record<string, FactValue>>>;
+
+export interface CompanyAddress {
+  street1?: string;
+  street2?: string;
+  city?: string;
+  stateOrCountry?: string;
+  stateOrCountryDescription?: string;
+  zipCode?: string;
+  country?: string;
+}
+
+export interface FormerCompanyName {
+  name: string;
+  from?: string;
+  to?: string;
+}
 
 export interface CompanyProfile {
   cik: string;
@@ -106,6 +145,10 @@ export interface CompanyProfile {
   sicDescription?: string;
   exchange?: string;
   fiscalYearEnd?: string;
+  stateOfIncorporation?: string;
+  stateOfIncorporationDescription?: string;
+  businessAddress?: CompanyAddress;
+  formerNames?: FormerCompanyName[];
 }
 
 export interface Financials {
@@ -116,6 +159,8 @@ export interface Financials {
   facts: FactTable;
   /** When this payload was assembled. */
   fetchedAt: string;
+  /** True only when a bounded stale-if-error fallback was required. */
+  stale?: boolean;
 }
 
 export interface PricePoint {

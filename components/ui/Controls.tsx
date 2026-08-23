@@ -12,17 +12,20 @@ export function Segmented({
   options,
   value,
   onChange,
+  label,
 }: {
   options: Array<{ id: string; label: string }>;
   value: string;
   onChange: (id: string) => void;
+  label?: string;
 }) {
   return (
-    <div className="inline-flex rounded border border-border bg-surface p-0.5">
+    <div className="inline-flex rounded border border-border bg-surface p-0.5" role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
+          aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
           className={`rounded px-2 py-1 transition-colors ${
             value === o.id ? "bg-raised font-medium text-ink shadow-sm" : "text-ink-muted"
@@ -101,6 +104,7 @@ export function PercentInput({
   step = 0.1,
   disabled,
   title,
+  ariaLabel,
 }: {
   /** Decimal, e.g. 0.085. */
   value: number;
@@ -109,6 +113,7 @@ export function PercentInput({
   step?: number;
   disabled?: boolean;
   title?: string;
+  ariaLabel?: string;
 }) {
   return (
     <div className="relative">
@@ -118,6 +123,7 @@ export function PercentInput({
         step={step}
         disabled={disabled}
         title={title}
+        aria-label={ariaLabel}
         value={Number((value * 100).toFixed(2))}
         onChange={(e) => {
           const next = Number(e.target.value);

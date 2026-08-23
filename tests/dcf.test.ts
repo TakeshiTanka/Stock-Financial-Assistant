@@ -672,23 +672,31 @@ describe("scenarios", () => {
 describe("sensitivity grid", () => {
   it("prices every viable combination and blanks the rest", () => {
     const grid = buildSensitivityGrid(anchor(), assumptions());
+    assert.equal(grid.available, true);
+    if (!grid.available) throw new Error("unreachable");
     assert.ok(grid.rows.length > 0);
-    assert.equal(grid.rows[0].length, grid.terminalGrowth.values.length);
-    assert.ok(grid.centerPrice !== null);
+    assert.equal(grid.rows[0].length, grid.terminal.values.length);
+    assert.equal(grid.center.state, "valid");
   });
 
   it("decreases across rows as WACC rises", () => {
     const grid = buildSensitivityGrid(anchor(), assumptions());
-    const column = grid.rows.map((row) => row[0]).filter((v): v is number => v !== null);
+    assert.equal(grid.available, true);
+    if (!grid.available) throw new Error("unreachable");
+    const column = grid.rows
+      .map((row) => row[0].detail?.impliedSharePrice ?? null)
+      .filter((value): value is number => value !== null);
     for (let i = 1; i < column.length; i++) {
       assert.ok(column[i] < column[i - 1], "higher WACC must not raise value");
     }
   });
 
-  it("returns null where terminal growth reaches WACC", () => {
+  it("marks cells invalid where terminal growth reaches WACC", () => {
     // A tight spread guarantees at least one invalid corner in the grid.
     const grid = buildSensitivityGrid(anchor(), assumptions({ wacc: 0.06, terminalGrowth: 0.045 }));
-    const hasNull = grid.rows.some((row) => row.some((cell) => cell === null));
-    assert.ok(hasNull, "expected at least one non-computable cell");
+    assert.equal(grid.available, true);
+    if (!grid.available) throw new Error("unreachable");
+    const hasInvalid = grid.rows.some((row) => row.some((cell) => cell.state === "invalid"));
+    assert.ok(hasInvalid, "expected at least one invalid cell");
   });
 });

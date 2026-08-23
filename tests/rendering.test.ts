@@ -179,7 +179,12 @@ describe("net debt stays canonical across surfaces", () => {
     // Strip debt from a filer with cash and a complete balance sheet.
     const fin = load("AAPL");
     const period = fin.annual.at(-1)!.key;
-    const netCash: FactTable = { ...fin.facts, shortTermDebt: undefined, longTermDebt: undefined };
+    const netCash: FactTable = {
+      ...fin.facts,
+      totalDebt: undefined,
+      shortTermDebt: undefined,
+      longTermDebt: undefined,
+    };
 
     const resolved = resolveNetDebt(debtContext(netCash, period));
     assert.equal(resolved.status, "knownZero");
@@ -199,6 +204,7 @@ describe("net debt stays canonical across surfaces", () => {
     const period = fin.annual.at(-1)!.key;
     const opaque: FactTable = {
       ...fin.facts,
+      totalDebt: undefined,
       shortTermDebt: undefined,
       longTermDebt: undefined,
       totalAssets: undefined,
@@ -232,6 +238,7 @@ describe("net debt stays canonical across surfaces", () => {
     const periods = fin.annual.map((p) => p.key);
     const opaque: FactTable = {
       ...fin.facts,
+      totalDebt: undefined,
       shortTermDebt: undefined,
       longTermDebt: undefined,
       totalAssets: undefined,

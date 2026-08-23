@@ -1,5 +1,6 @@
 import { DcfWorkbench } from "@/components/valuation/DcfWorkbench";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
+import { companySectionMetadata } from "@/lib/metadata";
 import { buildAnchor, buildHistory, buildWaccInputs, deriveDefaults } from "@/lib/valuation/inputs";
 import { computeWacc } from "@/lib/valuation/wacc";
 
@@ -13,6 +14,10 @@ import { computeWacc } from "@/lib/valuation/wacc";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "DCF Valuation");
+}
 
 
 export default async function ValuationPage({ params }: { params: Promise<{ ticker: string }> }) {

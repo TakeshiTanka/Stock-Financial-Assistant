@@ -20,7 +20,7 @@ import { ProvenanceSurface } from "@/components/provenance/ProvenanceSurface";
 import { QUALITY_MARKS, type QualityStatus } from "@/lib/provenance";
 
 /** What a table's cells resolve to when opened. */
-type CellKind = "item" | "metric";
+type CellKind = "item" | "metric" | "historical" | "quarterlyMetric";
 
 /**
  * One value cell.
@@ -32,13 +32,15 @@ type CellKind = "item" | "metric";
 export function ValueCell({
   formatted,
   quality,
+  mark,
 }: {
   formatted: string;
   quality: QualityStatus;
+  mark?: string;
 }) {
-  const mark = QUALITY_MARKS[quality];
+  const resolvedMark = mark ?? QUALITY_MARKS[quality];
   return (
-    <td className="pv-cell tabular px-3 py-1 text-right" data-pv-mark={mark || undefined}>
+    <td className="pv-cell tabular px-3 py-1 text-right" data-pv-mark={resolvedMark || undefined}>
       {formatted}
     </td>
   );
@@ -61,8 +63,21 @@ export function ProvenanceScope({ ticker }: { ticker: string }) {
  * Applied to `<tr>`, so the cost is paid once per row rather than once per
  * cell — ten periods of Apple revenue carry one `revenue` key between them.
  */
-export function rowAttrs(key: string) {
-  return { "data-pv-row": key };
+export function rowAttrs(key: string, kind?: CellKind) {
+  return { "data-pv-row": key, "data-pv-kind": kind };
+}
+
+/**
+ * Explicit cell identity for cross-company tables whose columns are metrics,
+ * not periods. The delegated surface remains one client component per page.
+ */
+export function cellAttrs(key: string, kind: CellKind, period: string, ticker: string) {
+  return {
+    "data-pv-row": key,
+    "data-pv-kind": kind,
+    "data-pv-period": period,
+    "data-pv-ticker": ticker,
+  };
 }
 
 /**

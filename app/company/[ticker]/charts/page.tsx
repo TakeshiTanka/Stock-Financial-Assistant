@@ -1,5 +1,6 @@
 import { ChartStudio } from "@/components/ChartStudio";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
+import { companySectionMetadata } from "@/lib/metadata";
 import { buildSeriesCatalog } from "@/lib/studio-data";
 
 /**
@@ -12,6 +13,10 @@ import { buildSeriesCatalog } from "@/lib/studio-data";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "Chart Studio");
+}
 
 
 export default async function ChartsPage({ params }: { params: Promise<{ ticker: string }> }) {

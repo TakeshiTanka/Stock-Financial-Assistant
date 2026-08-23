@@ -218,7 +218,12 @@ describe("capital structure resolution", () => {
     const fin = load("AAPL");
     const debtFree = {
       ...fin,
-      facts: { ...fin.facts, shortTermDebt: undefined, longTermDebt: undefined },
+      facts: {
+        ...fin.facts,
+        totalDebt: undefined,
+        shortTermDebt: undefined,
+        longTermDebt: undefined,
+      },
       profile: { cik: "0", ticker: "TEST", name: "Debt-free Co" },
       fetchedAt: "",
     };
@@ -239,6 +244,7 @@ describe("capital structure resolution", () => {
       ...fin,
       facts: {
         ...fin.facts,
+        totalDebt: undefined,
         shortTermDebt: undefined,
         longTermDebt: undefined,
         totalAssets: undefined,

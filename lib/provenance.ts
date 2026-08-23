@@ -9,6 +9,8 @@
  */
 
 import { CONCEPT_BY_KEY } from "@/lib/sec/concepts";
+import type { AdjustmentStatus, SplitEvent } from "@/lib/corporate-actions";
+import { formatLineItem } from "@/lib/format";
 import type { FactValue, LineItemKey, Period } from "@/lib/types";
 
 /** Broad origin of a value. */
@@ -80,6 +82,37 @@ export const QUALITY_DESCRIPTIONS: Record<QualityStatus, string> = {
   missing: "No fact was available for this concept and period.",
 };
 
+/** Source-aware label for values that do not originate in an SEC filing. */
+export function provenanceQualityLabel(entry: Pick<ProvenanceEntry, "source" | "quality">): string {
+  if (entry.source === "marketData") return "Market data";
+  if (entry.source === "userEntered") return "User entered";
+  if (entry.source === "estimated") return "Estimated";
+  return QUALITY_LABELS[entry.quality];
+}
+
+/** Source-aware tooltip; filing terminology must never describe market observations. */
+export function provenanceQualityDescription(entry: Pick<ProvenanceEntry, "source" | "quality">): string {
+  if (entry.source === "marketData") {
+    return "Observed from a supplementary market-data provider on the displayed market date.";
+  }
+  if (entry.source === "userEntered") return "Entered by the user rather than sourced from a filing.";
+  if (entry.source === "estimated") return "Estimated rather than read directly from a filing.";
+  return QUALITY_DESCRIPTIONS[entry.quality];
+}
+
+/** The analytical restatement applied to a reported share-denominated input. */
+export interface SplitAdjustmentProvenance {
+  asOf: string;
+  operation: "multiply" | "divide";
+  status: AdjustmentStatus;
+  factor: number;
+  reportedValue: number | null;
+  adjustedValue: number | null;
+  reportedFormatted: string;
+  adjustedFormatted: string;
+  splits: SplitEvent[];
+}
+
 /** A single traceable value, whatever surface it appears on. */
 export interface ProvenanceEntry {
   /** Display name, e.g. "Revenue" or "Risk-free rate". */
@@ -112,6 +145,8 @@ export interface ProvenanceEntry {
   lineItem?: LineItemKey;
   /** EDGAR link when the accession is known. */
   filingUrl?: string;
+  /** Present when this input was consumed on a split-adjusted analytical basis. */
+  splitAdjustment?: SplitAdjustmentProvenance;
 }
 
 /** A calculated value together with the traceable inputs it was built from. */
@@ -145,7 +180,7 @@ export function resolveQuality(
   if (fact.derived) {
     return {
       quality: "reconstructed",
-      strategy: `Computed by the platform: ${fact.tag}`,
+      strategy: `Computed by the platform: ${fact.derivation?.formula ?? fact.tag}`,
     };
   }
 
@@ -198,6 +233,7 @@ export function fromFact(
     period?: Period;
     periodLabel?: string;
     cik?: string;
+    splitAdjustment?: SplitAdjustmentProvenance;
   },
 ): ProvenanceEntry {
   const { quality, rank, strategy } = resolveQuality(options.lineItem, fact);
@@ -222,9 +258,59 @@ export function fromFact(
     concept: fact?.tag,
     resolverRank: rank,
     resolverStrategy: strategy,
-    derivation: fact?.derived ? fact.tag : undefined,
+    derivation: fact?.derived ? (fact.derivation?.formula ?? fact.tag) : undefined,
     lineItem: options.lineItem,
     filingUrl: filingUrl(options.cik, fact?.accession),
+    splitAdjustment: options.splitAdjustment,
+  };
+}
+
+/** Build a two-source audit trail for a quarter reconstructed from YTD facts. */
+export function buildDerivedFactLineage(
+  metric: string,
+  lineItem: LineItemKey,
+  fact: FactValue,
+  options: { cik?: string } = {},
+): CalculationLineage | null {
+  if (!fact.derivation) return null;
+  const concept = CONCEPT_BY_KEY.get(lineItem);
+  const unit =
+    concept?.unit === "USD/shares"
+      ? "perShare"
+      : concept?.unit === "shares"
+        ? "shares"
+        : "USD";
+  const inputs = fact.derivation.inputs.map((input) =>
+    fromFact(
+      input.label,
+      {
+        value: input.value,
+        tag: input.tag,
+        start: input.start,
+        end: input.end,
+        form: input.form,
+        filed: input.filed,
+        accession: input.accession,
+      },
+      {
+        formatted: formatLineItem(input.value, concept?.unit),
+        unit,
+        lineItem,
+        periodLabel: input.period,
+        cik: options.cik,
+      },
+    ),
+  );
+  return {
+    metric,
+    formula: fact.derivation.formula,
+    value: fact.value,
+    formatted: formatLineItem(fact.value, concept?.unit),
+    periods: fact.derivation.inputs.map((input) => input.period),
+    // Different spans are intentional inputs to a YTD subtraction, not an
+    // accidental cross-period ratio mismatch.
+    periodMismatch: false,
+    inputs,
   };
 }
 

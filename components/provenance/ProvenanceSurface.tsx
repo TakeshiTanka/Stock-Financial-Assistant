@@ -45,17 +45,18 @@ export function ProvenanceSurface({ ticker }: { ticker: string }) {
     async function openCell(cell: HTMLTableCellElement) {
       const row = cell.closest("tr");
       const table = cell.closest("table");
-      const key = row?.getAttribute("data-pv-row");
-      const kind = table?.getAttribute("data-pv-kind");
+      const key = cell.getAttribute("data-pv-row") ?? row?.getAttribute("data-pv-row");
+      const kind = cell.getAttribute("data-pv-kind") ?? row?.getAttribute("data-pv-kind") ?? table?.getAttribute("data-pv-kind");
       const periods = table?.getAttribute("data-pv-periods")?.split(",") ?? [];
 
       // The first column is the row label, so value columns start at index 1.
-      const period = periods[cell.cellIndex - 1];
+      const period = cell.getAttribute("data-pv-period") ?? periods[cell.cellIndex - 1];
+      const cellTicker = cell.getAttribute("data-pv-ticker") ?? ticker;
       if (!key || !kind || !period) return;
 
       const rect = cell.getBoundingClientRect();
       const label = row?.querySelector("td,th")?.textContent?.trim() ?? "";
-      const params = new URLSearchParams({ ticker, period, [kind]: key });
+      const params = new URLSearchParams({ ticker: cellTicker, period, [kind]: key });
       const cacheKey = params.toString();
       const cached = cache.current.get(cacheKey);
 

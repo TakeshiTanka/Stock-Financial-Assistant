@@ -9,7 +9,7 @@
 
 export type ChartSurface = "light" | "dark" | "transparent";
 export type ChartKind = "bar" | "line" | "area";
-export type SeriesUnit = "currency" | "percent" | "ratio" | "perShare";
+export type SeriesUnit = "currency" | "percent" | "ratio" | "perShare" | "shares";
 
 export interface PaletteDef {
   id: string;
@@ -102,11 +102,12 @@ export function axisFormatter(unit: SeriesUnit) {
     if (unit === "ratio") return value.toFixed(1);
     const abs = Math.abs(value);
     const sign = value < 0 ? "−" : "";
-    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(1)}T`;
-    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(0)}B`;
-    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(0)}M`;
-    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
-    return `${sign}$${abs.toFixed(0)}`;
+    const prefix = unit === "shares" ? "" : "$";
+    if (abs >= 1e12) return `${sign}${prefix}${(abs / 1e12).toFixed(1)}T`;
+    if (abs >= 1e9) return `${sign}${prefix}${(abs / 1e9).toFixed(0)}B`;
+    if (abs >= 1e6) return `${sign}${prefix}${(abs / 1e6).toFixed(0)}M`;
+    if (abs >= 1e3) return `${sign}${prefix}${(abs / 1e3).toFixed(0)}K`;
+    return `${sign}${prefix}${abs.toFixed(0)}`;
   };
 }
 
@@ -118,10 +119,11 @@ export function valueFormatter(unit: SeriesUnit) {
     if (unit === "ratio") return value.toFixed(2);
     const abs = Math.abs(value);
     const sign = value < 0 ? "−" : "";
-    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
-    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
-    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
-    return `${sign}$${abs.toFixed(0)}`;
+    const prefix = unit === "shares" ? "" : "$";
+    if (abs >= 1e12) return `${sign}${prefix}${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}${prefix}${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}${prefix}${(abs / 1e6).toFixed(1)}M`;
+    return `${sign}${prefix}${abs.toFixed(0)}`;
   };
 }
 
@@ -142,8 +144,6 @@ export function unitFacets(series: SeriesInput[]): Array<{
   return facets;
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 /**
  * Build the ECharts option.
  *
@@ -152,7 +152,7 @@ export function unitFacets(series: SeriesInput[]): Array<{
  * in the data. Mixed selections are laid out as stacked small multiples inside
  * one figure, so a single export still captures the whole comparison.
  */
-export function buildChartOption(spec: ChartSpec): Record<string, any> {
+export function buildChartOption(spec: ChartSpec): EChartsCoreOption {
   const tokens = surfaceTokens(spec.surface);
   const colors = paletteColors(spec.palette, spec.surface);
   const scale = spec.fontScale ?? 1;
@@ -226,9 +226,9 @@ export function buildChartOption(spec: ChartSpec): Record<string, any> {
       const label = spec.labelEndpoints
         ? {
             show: true,
-            position: (spec.kind === "bar" ? "top" : "right") as any,
+            position: spec.kind === "bar" ? "top" as const : "right" as const,
             // Only the final point carries a number; a value on every point is noise.
-            formatter: (params: any) =>
+            formatter: (params: { dataIndex: number; value: number }) =>
               params.dataIndex === spec.categories.length - 1 ? format(params.value) : "",
             color: tokens.text,
             fontSize: 12 * scale,
@@ -338,3 +338,4 @@ export function buildChartOption(spec: ChartSpec): Record<string, any> {
       : undefined,
   };
 }
+import type { EChartsCoreOption } from "echarts/core";

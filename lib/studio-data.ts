@@ -7,6 +7,10 @@ import {
 } from "@/lib/capital-allocation";
 import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
 import { METRICS, computeMetricSeries, shareBasisOf, type MetricFormat } from "@/lib/metrics";
+import {
+  buildQuarterlyCompanyFinancials,
+  type QuarterlyMetricId,
+} from "@/lib/quarterly";
 import { CONCEPTS } from "@/lib/sec/concepts";
 import type { Financials, LineItemKey } from "@/lib/types";
 
@@ -61,6 +65,9 @@ export function buildSeriesCatalog(
   const quarterlyPeriods = financials.quarterly.map((p) => p.key);
   const entries: CatalogEntry[] = [];
   const basis = shareBasisOf(financials, splits);
+  const quarterlyModel = buildQuarterlyCompanyFinancials(financials, splits, {
+    limit: financials.quarterly.length,
+  });
 
   for (const concept of CONCEPTS) {
     const series = financials.facts[concept.key];
@@ -193,12 +200,23 @@ export function buildSeriesCatalog(
 
   for (const metric of METRICS) {
     const annual = computeMetricSeries(metric, financials.facts, annualPeriods, basis);
-    const quarterly = computeMetricSeries(
-      metric,
-      financials.facts,
-      quarterlyPeriods.map((k) => `Q:${k}`),
-      basis,
-    );
+    const quarterlyGrowth = new Map<string, QuarterlyMetricId>([
+      ["revenueGrowth", "revenueYoy"],
+      ["netIncomeGrowth", "netIncomeYoy"],
+      ["epsGrowth", "dilutedEpsYoy"],
+      ["fcfGrowth", "freeCashFlowYoy"],
+    ]).get(metric.key);
+    const quarterly =
+      metric.group === "Growth"
+        ? quarterlyGrowth
+          ? quarterlyModel.series[quarterlyGrowth].values.map((point) => point.value)
+          : quarterlyPeriods.map(() => null)
+        : computeMetricSeries(
+            metric,
+            financials.facts,
+            quarterlyPeriods.map((k) => `Q:${k}`),
+            basis,
+          );
     if (annual.every((v) => v === null) && quarterly.every((v) => v === null)) continue;
 
     entries.push({
@@ -210,6 +228,15 @@ export function buildSeriesCatalog(
       quarterly,
     });
   }
+
+  entries.push({
+    key: "quarterly:revenueQoq",
+    label: "Revenue Growth (QoQ)",
+    group: "Growth",
+    unit: "percent",
+    annual: annualPeriods.map(() => null),
+    quarterly: quarterlyModel.series.revenueQoq.values.map((point) => point.value),
+  });
 
   return { annualPeriods, quarterlyPeriods, entries };
 }

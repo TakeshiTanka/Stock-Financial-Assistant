@@ -1,4 +1,9 @@
-import { adjustPerShare, adjustShareCount, type SplitEvent } from "@/lib/corporate-actions";
+import {
+  adjustPerShare,
+  adjustShareCount,
+  type AdjustedValue,
+  type SplitEvent,
+} from "@/lib/corporate-actions";
 import type { FactTable, FactValue, LineItemKey, Period } from "@/lib/types";
 
 export type MetricFormat = "percent" | "ratio" | "currency" | "perShare" | "multiple";
@@ -92,6 +97,20 @@ export interface MetricContext {
   prevPerShare: (key: PerShareKey) => number | null;
 }
 
+/** The split transformation actually consumed by one metric input. */
+export interface MetricSplitAdjustment {
+  asOf: string;
+  operation: "multiply" | "divide";
+  result: AdjustedValue;
+}
+
+export interface MetricRead {
+  lineItem: LineItemKey;
+  period: string;
+  fact: FactValue | null;
+  splitAdjustment?: MetricSplitAdjustment;
+}
+
 /**
  * The diluted count, falling back to period-end shares outstanding.
  *
@@ -124,12 +143,21 @@ export function resolveNetDebt(ctx: DebtContext): {
   netDebt: number | null;
   status: "reported" | "knownZero" | "missing";
 } {
+  const aggregateDebt = ctx.get("totalDebt");
   const shortTermDebt = ctx.get("shortTermDebt");
   const longTermDebt = ctx.get("longTermDebt");
-  const reported =
+  const componentDebt =
     shortTermDebt === null && longTermDebt === null
       ? null
       : (shortTermDebt ?? 0) + (longTermDebt ?? 0);
+  // Aggregate debt overlaps the maturity buckets. Use whichever reported basis
+  // is more complete; adding them would count the current portion twice.
+  const reported =
+    aggregateDebt === null
+      ? componentDebt
+      : componentDebt === null
+        ? aggregateDebt
+        : Math.max(aggregateDebt, componentDebt);
 
   const balanceSheetComplete =
     ctx.get("totalAssets") !== null && ctx.get("totalLiabilities") !== null;
@@ -163,7 +191,7 @@ export function resolveNetDebt(ctx: DebtContext): {
  * single period is not evidence of a debt-free balance sheet.
  */
 export function filerReportsDebt(facts: FactTable): boolean {
-  return Boolean(facts.shortTermDebt || facts.longTermDebt);
+  return Boolean(facts.totalDebt || facts.shortTermDebt || facts.longTermDebt);
 }
 
 const div = (a: number | null, b: number | null): number | null => {
@@ -172,13 +200,48 @@ const div = (a: number | null, b: number | null): number | null => {
 };
 
 /** Growth is only meaningful off a positive base — a swing from a loss is not a percentage. */
-const growth = (current: number | null, previous: number | null): number | null => {
+export const resolveGrowth = (current: number | null, previous: number | null): number | null => {
   if (current === null || previous === null || previous <= 0) return null;
   return current / previous - 1;
 };
 
+const addRequired = (left: number | null, right: number | null): number | null =>
+  left === null || right === null ? null : left + right;
+
+/**
+ * Canonical free cash flow for reported historical periods.
+ *
+ * Both inputs are required. A missing CapEx fact is not evidence that the
+ * company spent zero, so withholding FCF is the only faithful result. An
+ * explicitly reported zero remains a valid input and therefore preserves OCF.
+ */
+export function resolveFreeCashFlow(
+  operatingCashFlow: number | null,
+  capex: number | null,
+): number | null {
+  if (operatingCashFlow === null || capex === null) return null;
+  return operatingCashFlow - capex;
+}
+
 export const METRICS: MetricDef[] = [
   // ------------------------------------------------------- Profitability
+  {
+    key: "ebitda",
+    label: "EBITDA",
+    group: "Profitability",
+    format: "currency",
+    description: "Operating income + depreciation and amortization; both inputs are required",
+    compute: ({ get }) => addRequired(get("operatingIncome"), get("depreciationAmortization")),
+  },
+  {
+    key: "ebitdaMargin",
+    label: "EBITDA Margin",
+    group: "Profitability",
+    format: "percent",
+    description: "EBITDA ÷ revenue; EBITDA requires operating income and depreciation and amortization",
+    compute: ({ get }) =>
+      div(addRequired(get("operatingIncome"), get("depreciationAmortization")), get("revenue")),
+  },
   {
     key: "grossMargin",
     label: "Gross Margin",
@@ -235,7 +298,20 @@ export const METRICS: MetricDef[] = [
     group: "Growth",
     format: "percent",
     description: "Year-over-year change in revenue",
-    compute: ({ get, prev }) => growth(get("revenue"), prev("revenue")),
+    compute: ({ get, prev }) => resolveGrowth(get("revenue"), prev("revenue")),
+  },
+  {
+    key: "ebitdaGrowth",
+    label: "EBITDA Growth (YoY)",
+    group: "Growth",
+    format: "percent",
+    description:
+      "Year-over-year change in EBITDA when both periods report operating income and depreciation and amortization",
+    compute: ({ get, prev }) =>
+      resolveGrowth(
+        addRequired(get("operatingIncome"), get("depreciationAmortization")),
+        addRequired(prev("operatingIncome"), prev("depreciationAmortization")),
+      ),
   },
   {
     key: "netIncomeGrowth",
@@ -243,7 +319,7 @@ export const METRICS: MetricDef[] = [
     group: "Growth",
     format: "percent",
     description: "Year-over-year change in net income",
-    compute: ({ get, prev }) => growth(get("netIncome"), prev("netIncome")),
+    compute: ({ get, prev }) => resolveGrowth(get("netIncome"), prev("netIncome")),
   },
   {
     key: "epsGrowth",
@@ -255,7 +331,19 @@ export const METRICS: MetricDef[] = [
     // different share bases. NVIDIA reported $11.93 for FY2024 and $2.94 for
     // FY2025 either side of a 10-for-1 split: as filed that is a 75% collapse,
     // on one basis it is a 146% gain.
-    compute: ({ perShare, prevPerShare }) => growth(perShare("epsDiluted"), prevPerShare("epsDiluted")),
+    compute: ({ perShare, prevPerShare }) => resolveGrowth(perShare("epsDiluted"), prevPerShare("epsDiluted")),
+  },
+  {
+    key: "fcfGrowth",
+    label: "Free Cash Flow Growth (YoY)",
+    group: "Growth",
+    format: "percent",
+    description: "Year-over-year change in free cash flow when both periods have positive bases",
+    compute: ({ get, prev }) =>
+      resolveGrowth(
+        resolveFreeCashFlow(get("operatingCashFlow"), get("capex")),
+        resolveFreeCashFlow(prev("operatingCashFlow"), prev("capex")),
+      ),
   },
   {
     key: "shareCountChange",
@@ -264,7 +352,7 @@ export const METRICS: MetricDef[] = [
     format: "percent",
     description:
       "Change in diluted weighted-average shares on the current share basis — negative means buybacks shrank the count",
-    compute: ({ shares, prevShares }) => growth(shares("sharesDiluted"), prevShares("sharesDiluted")),
+    compute: ({ shares, prevShares }) => resolveGrowth(shares("sharesDiluted"), prevShares("sharesDiluted")),
   },
 
   // ------------------------------------------------------------- Returns
@@ -376,11 +464,7 @@ export const METRICS: MetricDef[] = [
     group: "Cash Flow",
     format: "currency",
     description: "Operating cash flow less capital expenditures",
-    compute: ({ get }) => {
-      const ocf = get("operatingCashFlow");
-      if (ocf === null) return null;
-      return ocf - (get("capex") ?? 0);
-    },
+    compute: ({ get }) => resolveFreeCashFlow(get("operatingCashFlow"), get("capex")),
   },
   {
     key: "fcfMargin",
@@ -389,9 +473,8 @@ export const METRICS: MetricDef[] = [
     format: "percent",
     description: "Free cash flow ÷ revenue",
     compute: ({ get }) => {
-      const ocf = get("operatingCashFlow");
-      if (ocf === null) return null;
-      return div(ocf - (get("capex") ?? 0), get("revenue"));
+      const fcf = resolveFreeCashFlow(get("operatingCashFlow"), get("capex"));
+      return div(fcf, get("revenue"));
     },
   },
   {
@@ -401,6 +484,18 @@ export const METRICS: MetricDef[] = [
     format: "percent",
     description: "Operating cash flow ÷ net income",
     compute: ({ get }) => div(get("operatingCashFlow"), get("netIncome")),
+  },
+  {
+    key: "fcfConversion",
+    label: "Free Cash Flow Conversion",
+    group: "Cash Flow",
+    format: "percent",
+    description: "Free cash flow ÷ net income when net income is positive",
+    compute: ({ get }) => {
+      const netIncome = get("netIncome");
+      if (netIncome === null || netIncome <= 0) return null;
+      return div(resolveFreeCashFlow(get("operatingCashFlow"), get("capex")), netIncome);
+    },
   },
   {
     key: "capexIntensity",
@@ -417,6 +512,14 @@ export const METRICS: MetricDef[] = [
   // On the reported basis a split makes the series jump by the split factor in
   // a single year; on the adjusted basis it is continuous.
   {
+    key: "dilutedEps",
+    label: "Diluted EPS (Split Adjusted)",
+    group: "Per Share",
+    format: "perShare",
+    description: "Reported diluted earnings per share restated onto the current share basis",
+    compute: ({ perShare }) => perShare("epsDiluted"),
+  },
+  {
     key: "bookValuePerShare",
     label: "Book Value / Share",
     group: "Per Share",
@@ -431,9 +534,8 @@ export const METRICS: MetricDef[] = [
     format: "perShare",
     description: "Free cash flow ÷ diluted shares, on the current share basis",
     compute: (ctx) => {
-      const ocf = ctx.get("operatingCashFlow");
-      if (ocf === null) return null;
-      return div(ocf - (ctx.get("capex") ?? 0), dilutedShares(ctx));
+      const fcf = resolveFreeCashFlow(ctx.get("operatingCashFlow"), ctx.get("capex"));
+      return div(fcf, dilutedShares(ctx));
     },
   },
   {
@@ -473,7 +575,7 @@ export function computeMetricSeries(
   const reportsDebt = filerReportsDebt(facts);
   return periodKeys.map((key, index) => {
     const previousKey = index > 0 ? periodKeys[index - 1] : null;
-    const ctx = buildContext(facts, key, previousKey, basis, reportsDebt, (lineItem, period) =>
+    const ctx = buildContext(key, previousKey, basis, reportsDebt, (lineItem, period) =>
       facts[lineItem]?.[period]?.value ?? null,
     );
     try {
@@ -496,12 +598,16 @@ export function computeMetricSeries(
  * adjustment logic having to know it is being watched.
  */
 function buildContext(
-  facts: FactTable,
   periodKey: string,
   previousKey: string | null,
   basis: SplitBasis,
   reportsDebt: boolean,
   read: (lineItem: LineItemKey, period: string) => number | null,
+  recordAdjustment?: (
+    lineItem: LineItemKey,
+    period: string,
+    adjustment: MetricSplitAdjustment,
+  ) => void,
 ): MetricContext {
   const restate = (
     adjust: typeof adjustShareCount,
@@ -514,7 +620,13 @@ function buildContext(
     // Without a reporting date there is nothing to date the splits against, so
     // the reported figure stands rather than being adjusted by a guess.
     if (end === null) return reported;
-    return adjust(reported, basis.splits, end).adjusted;
+    const result = adjust(reported, basis.splits, end);
+    recordAdjustment?.(lineItem, period, {
+      asOf: end,
+      operation: adjust === adjustShareCount ? "multiply" : "divide",
+      result,
+    });
+    return result.adjusted;
   };
 
   return {
@@ -550,22 +662,41 @@ export function computeMetricWithLineage(
 ): {
   value: number | null;
   /** Line items the metric touched, in access order, resolved or not. */
-  reads: Array<{ lineItem: LineItemKey; period: string; fact: FactValue | null }>;
+  reads: MetricRead[];
 } {
-  const reads: Array<{ lineItem: LineItemKey; period: string; fact: FactValue | null }> = [];
+  const reads: MetricRead[] = [];
   const seen = new Set<string>();
+  const byKey = new Map<string, MetricRead>();
 
   const record = (lineItem: LineItemKey, period: string) => {
     const fact = facts[lineItem]?.[period] ?? null;
     const dedupeKey = `${lineItem}@${period}`;
     if (!seen.has(dedupeKey)) {
       seen.add(dedupeKey);
-      reads.push({ lineItem, period, fact });
+      const metricRead = { lineItem, period, fact };
+      reads.push(metricRead);
+      byKey.set(dedupeKey, metricRead);
     }
     return fact?.value ?? null;
   };
 
-  const ctx = buildContext(facts, periodKey, previousKey, basis, filerReportsDebt(facts), record);
+  const recordAdjustment = (
+    lineItem: LineItemKey,
+    period: string,
+    adjustment: MetricSplitAdjustment,
+  ) => {
+    const metricRead = byKey.get(`${lineItem}@${period}`);
+    if (metricRead) metricRead.splitAdjustment = adjustment;
+  };
+
+  const ctx = buildContext(
+    periodKey,
+    previousKey,
+    basis,
+    filerReportsDebt(facts),
+    record,
+    recordAdjustment,
+  );
 
   let value: number | null = null;
   try {
@@ -583,6 +714,26 @@ export interface CagrResult {
   value: number | null;
   /** Number of years actually spanned, so the label can say "7y" rather than "10y". */
   years: number;
+}
+
+/** Compound annual growth between two positive observations a known number of years apart. */
+export function compoundAnnualGrowth(
+  start: number | null,
+  end: number | null,
+  years: number,
+): number | null {
+  if (
+    start === null ||
+    end === null ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start <= 0 ||
+    end <= 0 ||
+    years <= 0
+  ) {
+    return null;
+  }
+  return Math.pow(end / start, 1 / years) - 1;
 }
 
 /**
@@ -615,7 +766,7 @@ export function cagr(values: Array<number | null>): CagrResult {
   if (years <= 0) return { value: null, years: 0 };
 
   return {
-    value: Math.pow(usable[lastIndex]! / usable[firstIndex]!, 1 / years) - 1,
+    value: compoundAnnualGrowth(usable[firstIndex], usable[lastIndex], years),
     years,
   };
 }

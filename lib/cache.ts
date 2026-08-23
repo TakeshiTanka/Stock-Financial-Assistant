@@ -16,9 +16,12 @@ import path from "node:path";
  * fine — it still absorbs repeat requests on a warm instance, and the route-level
  * revalidation in the pages is what actually protects SEC from public traffic.
  */
-const CACHE_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), "company-research-cache")
-  : path.join(process.cwd(), ".cache");
+const serverless = Boolean(process.env.VERCEL || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const CACHE_DIR = process.env.RESEARCH_CACHE_DIR?.trim()
+  ? path.resolve(process.env.RESEARCH_CACHE_DIR)
+  : serverless
+    ? path.join(os.tmpdir(), "company-research-cache")
+    : path.join(process.cwd(), ".cache");
 
 /**
  * Bump whenever the shape or meaning of cached data changes — a new line item,
@@ -55,10 +58,17 @@ export async function readCache<T>(
   }
 }
 
-/** Read a cache entry regardless of age — used as a fallback when the network fails. */
-export async function readCacheStale<T>(namespace: string, key: string): Promise<T | null> {
+/** Read an expired entry within a bounded stale-if-error window. */
+export async function readCacheStale<T>(
+  namespace: string,
+  key: string,
+  maxAgeMs: number,
+): Promise<T | null> {
   try {
-    return JSON.parse(await fs.readFile(cachePath(namespace, key), "utf-8")) as T;
+    const file = cachePath(namespace, key);
+    const stat = await fs.stat(file);
+    if (Date.now() - stat.mtimeMs > maxAgeMs) return null;
+    return JSON.parse(await fs.readFile(file, "utf-8")) as T;
   } catch {
     return null;
   }
@@ -98,3 +108,4 @@ export async function writeCache(namespace: string, key: string, value: unknown)
 const ONE_HOUR = 60 * 60 * 1000;
 export const ONE_DAY = 24 * ONE_HOUR;
 export const ONE_WEEK = 7 * ONE_DAY;
+export const THIRTY_DAYS = 30 * ONE_DAY;

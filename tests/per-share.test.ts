@@ -64,7 +64,7 @@ function dayAfter(iso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-const PER_SHARE_METRICS = ["revenuePerShare", "fcfPerShare", "bookValuePerShare"];
+const PER_SHARE_METRICS = ["dilutedEps", "revenuePerShare", "fcfPerShare", "bookValuePerShare"];
 
 describe("a company that never split is unaffected", () => {
   it("produces identical per-share series with an empty split history", () => {
@@ -220,6 +220,7 @@ describe("every share-consuming metric reads the adjusted basis", () => {
       "revenuePerShare",
       "fcfPerShare",
       "bookValuePerShare",
+      "dilutedEps",
       "epsGrowth",
       "shareCountChange",
     ]);

@@ -1,4 +1,7 @@
 import type { MetricFormat } from "@/lib/metrics";
+import type { CompanyAddress, CompanyProfile } from "@/lib/types";
+
+export type ResearchValueFormat = MetricFormat | "shares";
 
 /** Compact currency: 1.23B, 456.7M, 89.0K. Keeps statement tables scannable. */
 export function formatCompact(value: number | null | undefined, decimals = 2): string {
@@ -85,4 +88,58 @@ export function formatDate(iso: string | undefined): string {
     day: "numeric",
     timeZone: "UTC",
   });
+}
+
+/** Shared compact formatting contract for Tear Sheet and Presentation values. */
+export function formatResearchValue(
+  value: number | null | undefined,
+  format: ResearchValueFormat,
+): string {
+  if (format === "currency") return formatCurrency(value, 1);
+  if (format === "shares") return formatCompact(value, 1);
+  return formatMetric(value, format);
+}
+
+export function formatFiscalYearEnd(value: string | undefined): string | null {
+  if (!value || !/^\d{4}$/.test(value)) return value ?? null;
+  return `${value.slice(0, 2)}/${value.slice(2)}`;
+}
+
+export function formatIncorporation(
+  profile: Pick<CompanyProfile, "stateOfIncorporation" | "stateOfIncorporationDescription">,
+): string | null {
+  const code = profile.stateOfIncorporation;
+  const description = profile.stateOfIncorporationDescription;
+  if (description && code && description !== code) return `${description} (${code})`;
+  return description ?? code ?? null;
+}
+
+export function formatHeadquarters(address: CompanyAddress | undefined): string | null {
+  if (!address) return null;
+  const region =
+    address.stateOrCountryDescription &&
+    address.stateOrCountryDescription !== address.stateOrCountry
+      ? address.stateOrCountryDescription
+      : address.stateOrCountry;
+  const locality = [address.city, region].filter(Boolean).join(", ");
+  const localityAndPostal = [locality || null, address.zipCode].filter(Boolean).join(" ");
+  const value = [address.street1, address.street2, localityAndPostal || null, address.country]
+    .filter(Boolean)
+    .join(" · ");
+  return value || null;
+}
+
+export function formatFormerNames(
+  profile: Pick<CompanyProfile, "name" | "formerNames">,
+  limit = 2,
+): string | null {
+  const current = profile.name.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const names = (profile.formerNames ?? [])
+    .filter((former) => former.name.toUpperCase().replace(/[^A-Z0-9]/g, "") !== current)
+    .slice(0, limit)
+    .map((former) => {
+      const year = former.to?.slice(0, 4);
+      return year ? `${former.name} (until ${year})` : former.name;
+    });
+  return names.length ? names.join("; ") : null;
 }

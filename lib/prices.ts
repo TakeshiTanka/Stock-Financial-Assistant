@@ -1,5 +1,9 @@
-import { ONE_DAY, readCache, readCacheStale, writeCache } from "@/lib/cache";
+import { unstable_cache } from "next/cache";
+import { CACHE_VERSION, ONE_DAY, ONE_WEEK, readCache, readCacheStale, writeCache } from "@/lib/cache";
+import { equityToEnterpriseValue } from "@/lib/enterprise-value";
 import type { SplitEvent } from "@/lib/corporate-actions";
+import { withNextDataCache } from "@/lib/next-data-cache";
+import { SingleFlight } from "@/lib/single-flight";
 import type { PriceHistory, PricePoint } from "@/lib/types";
 
 /**
@@ -18,6 +22,7 @@ import type { PriceHistory, PricePoint } from "@/lib/types";
  * only restates SEC-reported per-share figures, which are as-filed.
  */
 const SOURCE = "Yahoo Finance (end of day, split-adjusted)";
+const priceFlight = new SingleFlight();
 
 interface YahooChart {
   chart?: {
@@ -108,13 +113,24 @@ async function fetchPrices(
   };
 }
 
-export async function getPriceHistory(ticker: string): Promise<PriceHistory | null> {
+const loadPriceHistoryShared = unstable_cache(loadPriceHistory, [CACHE_VERSION, "prices"], {
+  revalidate: ONE_DAY / 1_000,
+  tags: ["prices"],
+});
+
+export function getPriceHistory(ticker: string): Promise<PriceHistory | null> {
   const symbol = ticker.toUpperCase();
+  return priceFlight.run(symbol, () =>
+    withNextDataCache(() => loadPriceHistoryShared(symbol), () => loadPriceHistory(symbol)),
+  );
+}
+
+async function loadPriceHistory(symbol: string): Promise<PriceHistory | null> {
   const cached = await readCache<PriceHistory>("prices", symbol, ONE_DAY);
   if (cached) return cached;
 
   const fetched = await fetchPrices(symbol);
-  if (!fetched) return readCacheStale<PriceHistory>("prices", symbol);
+  if (!fetched) return readCacheStale<PriceHistory>("prices", symbol, ONE_WEEK);
 
   const { points, latest, splits } = fetched;
   const yearAgoDate = new Date(Date.now() - 365 * ONE_DAY).toISOString().slice(0, 10);
@@ -168,6 +184,10 @@ export function deriveValuation(input: {
   // Noncontrolling interests are added because enterprise value covers the whole
   // consolidated entity while market capitalization only covers the parent's
   // share. Omitting it understated NextEra by $11.9B and Prologis by $4.6B.
-  const enterpriseValue = marketCap + totalDebt - cash + (minorityInterest ?? 0);
+  const enterpriseValue = equityToEnterpriseValue({
+    equityValue: marketCap,
+    netDebt: totalDebt - cash,
+    minorityInterest,
+  });
   return { marketCap, enterpriseValue };
 }

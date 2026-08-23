@@ -11,7 +11,10 @@ import { WaccPanel } from "@/components/valuation/WaccPanel";
 import { formatDate } from "@/lib/format";
 import { runDcf } from "@/lib/valuation/dcf";
 import { SCENARIO_ORDER, buildScenarios } from "@/lib/valuation/scenarios";
-import { buildSensitivityGrid } from "@/lib/valuation/sensitivity";
+import {
+  buildDcfSensitivityMatrix,
+  type SensitivityGridSize,
+} from "@/lib/valuation/sensitivity";
 import type { WaccInputs, WaccOutcome } from "@/lib/valuation/wacc";
 import type {
   DcfAnchor,
@@ -67,6 +70,7 @@ export function DcfWorkbench({
     bull: seeded.bull.assumptions,
   }));
   const [active, setActive] = useState<ScenarioId>("base");
+  const [sensitivitySize, setSensitivitySize] = useState<SensitivityGridSize>(5);
 
   const assumptions = assumptionsByScenario[active];
 
@@ -88,9 +92,9 @@ export function DcfWorkbench({
     [anchor, assumptionsByScenario, seeded],
   );
 
-  const grid = useMemo(
-    () => (outcome.ok ? buildSensitivityGrid(anchor, assumptions) : null),
-    [anchor, assumptions, outcome.ok],
+  const sensitivity = useMemo(
+    () => buildDcfSensitivityMatrix(anchor, assumptions, { scenarioId: active, size: sensitivitySize }),
+    [active, anchor, assumptions, sensitivitySize],
   );
 
   const update = (next: DcfAssumptions) =>
@@ -152,6 +156,7 @@ export function DcfWorkbench({
           <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-raised px-4 py-2.5 text-[12px]">
             <span className="text-[11px] uppercase tracking-wide text-ink-faint">Terminal method</span>
             <Segmented
+              label="Terminal method"
               options={[
                 { id: "perpetuityGrowth", label: "Perpetuity growth" },
                 { id: "exitMultiple", label: "Exit multiple" },
@@ -191,7 +196,21 @@ export function DcfWorkbench({
 
           <ForecastTable history={history} forecast={outcome.result.forecast} />
 
-          {grid && <SensitivityTable grid={grid} currentPrice={anchor.currentPrice} />}
+          <div className="dcf-sensitivity-size-control">
+            <span>Grid Size</span>
+            <Segmented
+              label="Sensitivity grid size"
+              value={String(sensitivitySize)}
+              options={[{ id: "5", label: "5×5" }, { id: "7", label: "7×7" }]}
+              onChange={(value) => setSensitivitySize(Number(value) as SensitivityGridSize)}
+            />
+          </div>
+
+          <SensitivityTable
+            key={`${active}-${assumptions.terminalMethod}-${sensitivitySize}-${assumptions.wacc}-${assumptions.terminalGrowth}-${assumptions.exitMultiple}`}
+            matrix={sensitivity}
+            scenarioLabel={seeded[active].label}
+          />
         </>
       )}
     </div>

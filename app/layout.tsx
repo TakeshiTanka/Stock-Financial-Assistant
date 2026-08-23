@@ -3,27 +3,33 @@ import Link from "next/link";
 import { SearchBox } from "@/components/SearchBox";
 import "./globals.css";
 
+const deploymentHost =
+  process.env.NEXT_PUBLIC_SITE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : "http://127.0.0.1:3000");
+
 export const metadata: Metadata = {
-  // A template so company pages read "AAPL — Equity Research" while the root
-  // keeps its full name.
+  metadataBase: new URL(deploymentHost),
+  // Company routes provide section-specific titles; the product name is added
+  // consistently by this template.
   title: {
-    default: "Equity Research Platform",
+    default: "Financial Analysis Platform",
     template: "%s · Equity Research",
   },
   description:
-    "Ten years of as-reported SEC EDGAR financials for US public companies, with computed ratios, a five-year unlevered DCF, and presentation-ready charts. Every figure traceable to its filing.",
-  applicationName: "Equity Research Platform",
-  authors: [{ name: "Takeshi Tanaka" }],
+    "Institutional-style SEC financial analysis with canonical metrics, filing provenance, DCF valuation, tear sheets, and research presentations.",
+  applicationName: "Financial Analysis Platform",
   keywords: ["equity research", "SEC EDGAR", "XBRL", "DCF valuation", "financial statements"],
   openGraph: {
-    title: "Equity Research Platform",
+    title: "Financial Analysis Platform",
     description:
-      "Ten years of as-reported SEC financials, computed ratios, DCF valuation, and presentation-ready charts.",
+      "SEC financial statements, canonical ratios, DCF valuation, filing provenance, tear sheets, and research presentations.",
     type: "website",
   },
-  // A public demo built on filings has nothing to gain from search indexing and
-  // could be mistaken for an data vendor; keep it out of results.
-  robots: { index: false, follow: false },
+  robots: { index: true, follow: true },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -39,13 +45,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         still reported.
       */}
       <body className="min-h-screen" suppressHydrationWarning>
-        <header className="sticky top-0 z-50 border-b border-border bg-canvas/90 backdrop-blur">
+        <header className="app-chrome sticky top-0 z-50 border-b border-border bg-canvas/90 backdrop-blur">
           <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-6 px-5">
-            <Link href="/" className="flex items-center gap-2.5 shrink-0">
+            <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="Financial Analysis Platform home">
               <span className="grid h-7 w-7 place-items-center rounded bg-accent text-[13px] font-bold text-white">
                 E
               </span>
-              <span className="text-[15px] font-semibold tracking-tight">Equity Research</span>
+              <span className="text-[15px] font-semibold">Equity Research</span>
             </Link>
             <div className="flex-1 max-w-md">
               <SearchBox />
@@ -65,8 +71,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </nav>
           </div>
         </header>
-        <main className="mx-auto max-w-[1400px] px-5 py-6">{children}</main>
-        <footer className="mx-auto max-w-[1400px] px-5 pb-10 pt-4 text-[12px] text-ink-faint">
+        <main className="app-main mx-auto max-w-[1400px] px-5 py-6">{children}</main>
+        <footer className="app-chrome mx-auto max-w-[1400px] px-5 pb-10 pt-4 text-[12px] text-ink-faint">
           Financial data sourced from SEC EDGAR XBRL company facts, shown as originally reported.
           Prices are delayed and supplementary. Not investment advice.
         </footer>

@@ -13,6 +13,8 @@ import type { LineItemKey, Statement } from "@/lib/types";
  *   - "instant":  measured at a point in time (balance sheet)
  * `cumulative` marks duration concepts that filers report fiscal-year-to-date in
  * interim filings — cash flow lines — which must be differenced to get a quarter.
+ * `quarterlyDerivation` explicitly marks non-cumulative flows that can be
+ * reconstructed by subtracting compatible fiscal-year-to-date contexts.
  */
 export interface ConceptDef {
   key: LineItemKey;
@@ -22,6 +24,7 @@ export interface ConceptDef {
   taxonomy: "us-gaap" | "dei";
   tags: string[];
   cumulative?: boolean;
+  quarterlyDerivation?: "additive";
   /** Flip sign so the value reads naturally (e.g. capex as a positive outflow). */
   negate?: boolean;
   /** Indentation level for statement display. */
@@ -39,6 +42,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     emphasis: true,
     tags: [
       "RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -59,6 +63,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: ["CostOfGoodsAndServicesSold", "CostOfRevenue", "CostOfGoodsSold", "CostOfServices"],
   },
@@ -68,6 +73,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     emphasis: true,
     tags: ["GrossProfit"],
   },
@@ -77,6 +83,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: ["ResearchAndDevelopmentExpense"],
   },
@@ -86,6 +93,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: [
       "SellingGeneralAndAdministrativeExpense",
@@ -99,6 +107,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: ["OperatingExpenses", "CostsAndExpenses"],
   },
@@ -108,6 +117,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     emphasis: true,
     tags: ["OperatingIncomeLoss"],
   },
@@ -117,6 +127,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: ["InterestExpense", "InterestExpenseNonoperating", "InterestIncomeExpenseNet"],
   },
@@ -126,6 +137,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     tags: [
       "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
       "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
@@ -138,6 +150,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     depth: 1,
     tags: ["IncomeTaxExpenseBenefit"],
   },
@@ -147,6 +160,7 @@ export const CONCEPTS: ConceptDef[] = [
     statement: "income",
     kind: "duration",
     taxonomy: "us-gaap",
+    quarterlyDerivation: "additive",
     emphasis: true,
     tags: ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
   },
@@ -260,6 +274,18 @@ export const CONCEPTS: ConceptDef[] = [
     kind: "instant",
     taxonomy: "us-gaap",
     tags: ["LiabilitiesCurrent"],
+  },
+  {
+    key: "totalDebt",
+    label: "Total Debt",
+    statement: "balance",
+    kind: "instant",
+    taxonomy: "us-gaap",
+    emphasis: true,
+    // Some real-estate filers report one aggregate notes-payable balance while
+    // separately disclosing only the current maturity bucket. The resolver
+    // compares this aggregate with the component sum rather than adding them.
+    tags: ["NotesPayable"],
   },
   {
     key: "shortTermDebt",

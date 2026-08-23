@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { ProvenanceScope } from "@/components/provenance/ProvenanceTable";
+import { QuarterlyFinancials } from "@/components/QuarterlyFinancials";
 import { StatementTable } from "@/components/StatementTable";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
+import { companySectionMetadata } from "@/lib/metadata";
+import { buildQuarterlyCompanyFinancials } from "@/lib/quarterly";
 import type { Statement } from "@/lib/types";
 
 /**
@@ -14,6 +17,10 @@ import type { Statement } from "@/lib/types";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "Financial Statements");
+}
 
 
 const STATEMENTS: Array<{ id: Statement; label: string }> = [
@@ -31,7 +38,7 @@ export default async function FinancialsPage({
 }) {
   const [{ ticker }, query] = await Promise.all([params, searchParams]);
   const basis = query.basis === "quarterly" ? "quarterly" : "annual";
-  const { financials } = await loadCompanyOrNotFound(ticker);
+  const { financials, prices } = await loadCompanyOrNotFound(ticker);
   const symbol = ticker.toUpperCase();
   const limit = basis === "annual" ? 10 : 12;
 
@@ -58,19 +65,25 @@ export default async function FinancialsPage({
           </p>
         </div>
 
-        {STATEMENTS.map((statement) => (
-          <section key={statement.id}>
-            <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-              {statement.label}
-            </h2>
-            <StatementTable
-              financials={financials}
-              statement={statement.id}
-              basis={basis}
-              limit={limit}
-            />
-          </section>
-        ))}
+        {basis === "quarterly" ? (
+          <QuarterlyFinancials
+            model={buildQuarterlyCompanyFinancials(financials, prices?.splits ?? null, { limit })}
+          />
+        ) : (
+          STATEMENTS.map((statement) => (
+            <section key={statement.id}>
+              <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                {statement.label}
+              </h2>
+              <StatementTable
+                financials={financials}
+                statement={statement.id}
+                basis={basis}
+                limit={limit}
+              />
+            </section>
+          ))
+        )}
       </div>
     </>
   );

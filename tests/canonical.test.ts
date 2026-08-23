@@ -17,6 +17,7 @@ import {
   UNADJUSTED_BASIS,
   computeMetricSeries,
   filerReportsDebt,
+  resolveFreeCashFlow,
   resolveNetDebt,
 } from "../lib/metrics";
 import { normalizeCompanyFacts, type CompanyFacts } from "../lib/sec/normalize";
@@ -87,7 +88,12 @@ describe("net debt has one authoritative definition", () => {
   it("resolves a debt-free filer to negative net debt rather than missing", () => {
     const fin = load("AAPL");
     const period = fin.annual.at(-1)!.key;
-    const debtFree: FactTable = { ...fin.facts, shortTermDebt: undefined, longTermDebt: undefined };
+    const debtFree: FactTable = {
+      ...fin.facts,
+      totalDebt: undefined,
+      shortTermDebt: undefined,
+      longTermDebt: undefined,
+    };
 
     const resolved = resolveNetDebt(contextFor(debtFree, period));
     assert.equal(resolved.status, "knownZero");
@@ -100,6 +106,7 @@ describe("net debt has one authoritative definition", () => {
     const period = fin.annual.at(-1)!.key;
     const opaque: FactTable = {
       ...fin.facts,
+      totalDebt: undefined,
       shortTermDebt: undefined,
       longTermDebt: undefined,
       totalAssets: undefined,
@@ -109,6 +116,37 @@ describe("net debt has one authoritative definition", () => {
     const resolved = resolveNetDebt(contextFor(opaque, period));
     assert.equal(resolved.status, "missing");
     assert.equal(resolved.netDebt, null);
+  });
+
+  it("prefers aggregate debt when maturity components are incomplete", () => {
+    const fact = (value: number, tag: string) => ({ value, tag, form: "10-K" });
+    const facts: FactTable = {
+      cashAndEquivalents: { "2025": fact(500, "CashAndCashEquivalentsAtCarryingValue") },
+      totalDebt: { "2025": fact(25_000, "NotesPayable") },
+      shortTermDebt: { "2025": fact(1_400, "ShortTermBorrowings") },
+      totalAssets: { "2025": fact(60_000, "Assets") },
+      totalLiabilities: { "2025": fact(30_000, "Liabilities") },
+    };
+
+    const resolved = resolveNetDebt(contextFor(facts, "2025"));
+    assert.equal(resolved.totalDebt, 25_000);
+    assert.equal(resolved.netDebt, 24_500);
+  });
+
+  it("prefers complete maturity components over a smaller aggregate", () => {
+    const fact = (value: number, tag: string) => ({ value, tag, form: "10-K" });
+    const facts: FactTable = {
+      cashAndEquivalents: { "2025": fact(500, "CashAndCashEquivalentsAtCarryingValue") },
+      totalDebt: { "2025": fact(12_000, "NotesPayable") },
+      shortTermDebt: { "2025": fact(1_400, "ShortTermBorrowings") },
+      longTermDebt: { "2025": fact(20_000, "LongTermDebt") },
+      totalAssets: { "2025": fact(60_000, "Assets") },
+      totalLiabilities: { "2025": fact(30_000, "Liabilities") },
+    };
+
+    const resolved = resolveNetDebt(contextFor(facts, "2025"));
+    assert.equal(resolved.totalDebt, 21_400);
+    assert.equal(resolved.netDebt, 20_900);
   });
 });
 
@@ -138,5 +176,84 @@ describe("leverage metrics share the canonical debt figure", () => {
         );
       }
     }
+  });
+});
+
+function metricValue(metricKey: string, facts: FactTable): number | null {
+  return (
+    computeMetricSeries(METRIC_BY_KEY.get(metricKey)!, facts, ["2025"], UNADJUSTED_BASIS)[0] ??
+    null
+  );
+}
+
+function fcfFacts({
+  operatingCashFlow,
+  capex,
+  revenue = 1_000,
+  shares = 100,
+}: {
+  operatingCashFlow?: number;
+  capex?: number;
+  revenue?: number;
+  shares?: number;
+}): FactTable {
+  const fact = (value: number, tag: string) => ({ value, tag, form: "10-K" });
+  return {
+    operatingCashFlow:
+      operatingCashFlow === undefined
+        ? undefined
+        : { "2025": fact(operatingCashFlow, "NetCashProvidedByUsedInOperatingActivities") },
+    capex:
+      capex === undefined
+        ? undefined
+        : { "2025": fact(capex, "PaymentsToAcquirePropertyPlantAndEquipment") },
+    revenue: { "2025": fact(revenue, "RevenueFromContractWithCustomerExcludingAssessedTax") },
+    sharesDiluted: {
+      "2025": fact(shares, "WeightedAverageNumberOfDilutedSharesOutstanding"),
+    },
+  };
+}
+
+describe("free cash flow preserves missing and known-zero semantics", () => {
+  it("subtracts known CapEx from known operating cash flow", () => {
+    const facts = fcfFacts({ operatingCashFlow: 500, capex: 125 });
+    assert.equal(resolveFreeCashFlow(500, 125), 375);
+    assert.equal(metricValue("freeCashFlow", facts), 375);
+  });
+
+  it("preserves explicitly reported zero CapEx", () => {
+    const facts = fcfFacts({ operatingCashFlow: 500, capex: 0 });
+    assert.equal(resolveFreeCashFlow(500, 0), 500);
+    assert.equal(metricValue("freeCashFlow", facts), 500);
+  });
+
+  it("withholds FCF when CapEx is missing", () => {
+    const facts = fcfFacts({ operatingCashFlow: 500 });
+    assert.equal(resolveFreeCashFlow(500, null), null);
+    assert.equal(metricValue("freeCashFlow", facts), null);
+  });
+
+  it("withholds FCF when operating cash flow is missing", () => {
+    const facts = fcfFacts({ capex: 125 });
+    assert.equal(resolveFreeCashFlow(null, 125), null);
+    assert.equal(metricValue("freeCashFlow", facts), null);
+  });
+
+  it("propagates missing FCF through margin and per-share metrics", () => {
+    const facts = fcfFacts({ operatingCashFlow: 500 });
+    assert.equal(metricValue("fcfMargin", facts), null);
+    assert.equal(metricValue("fcfPerShare", facts), null);
+  });
+
+  it("keeps a known zero FCF distinct from a missing FCF", () => {
+    const knownZero = fcfFacts({ operatingCashFlow: 125, capex: 125 });
+    const missing = fcfFacts({ operatingCashFlow: 125 });
+
+    assert.equal(metricValue("freeCashFlow", knownZero), 0);
+    assert.equal(metricValue("fcfMargin", knownZero), 0);
+    assert.equal(metricValue("fcfPerShare", knownZero), 0);
+    assert.equal(metricValue("freeCashFlow", missing), null);
+    assert.equal(metricValue("fcfMargin", missing), null);
+    assert.equal(metricValue("fcfPerShare", missing), null);
   });
 });

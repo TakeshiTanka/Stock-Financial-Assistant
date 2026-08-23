@@ -14,6 +14,7 @@ import {
 } from "@/lib/capital-allocation";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatCompact, formatCurrency, formatDate, formatPercent } from "@/lib/format";
+import { companySectionMetadata } from "@/lib/metadata";
 import { cagr } from "@/lib/metrics";
 
 /**
@@ -26,6 +27,10 @@ import { cagr } from "@/lib/metrics";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "Capital Allocation");
+}
 
 export default async function CapitalPage({
   params,

@@ -1,10 +1,11 @@
 ﻿import { formatDate } from "@/lib/format";
 import {
-  QUALITY_DESCRIPTIONS,
-  QUALITY_LABELS,
   SOURCE_LABELS,
+  provenanceQualityDescription,
+  provenanceQualityLabel,
   type CalculationLineage,
   type ProvenanceEntry,
+  type SplitAdjustmentProvenance,
 } from "@/lib/provenance";
 
 /**
@@ -39,9 +40,9 @@ function QualityBadge({ entry }: { entry: ProvenanceEntry }) {
   return (
     <span
       className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}
-      title={QUALITY_DESCRIPTIONS[entry.quality]}
+      title={provenanceQualityDescription(entry)}
     >
-      {QUALITY_LABELS[entry.quality]}
+      {provenanceQualityLabel(entry)}
     </span>
   );
 }
@@ -81,7 +82,7 @@ function EntryBody({ entry }: { entry: ProvenanceEntry }) {
           rel="noreferrer noopener"
           className="mt-2 inline-block text-[11.5px] text-accent hover:underline"
         >
-          Open filing on EDGAR â†—
+          Open filing on EDGAR
         </a>
       )}
     </div>
@@ -105,20 +106,25 @@ function LineageBody({ lineage }: { lineage: CalculationLineage }) {
 
       {lineage.inputs.length > 0 ? (
         <div className="mt-2.5 space-y-2 border-t border-border pt-2">
-          {lineage.inputs.map((input) => (
-            <div key={`${input.lineItem}-${input.period}`} className="text-[11.5px]">
+          {lineage.inputs.map((input, index) => (
+            <div key={`${input.metric}-${input.lineItem}-${input.period}-${index}`} className="text-[11.5px]">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-ink-muted">{input.metric}</span>
-                <span className="tabular font-medium">{input.formatted}</span>
+                <span className="tabular font-medium">
+                  {input.splitAdjustment?.adjustedFormatted ?? input.formatted}
+                </span>
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-faint">
                 {input.period && <span>{input.period}</span>}
                 {input.form && <span>{input.form}</span>}
                 {input.concept && <span className="font-mono">{input.concept}</span>}
-                <span title={QUALITY_DESCRIPTIONS[input.quality]}>
-                  {QUALITY_LABELS[input.quality]}
+                <span title={provenanceQualityDescription(input)}>
+                  {provenanceQualityLabel(input)}
                 </span>
               </div>
+              {input.splitAdjustment && (
+                <SplitAdjustmentDetail adjustment={input.splitAdjustment} />
+              )}
             </div>
           ))}
         </div>
@@ -133,6 +139,47 @@ function LineageBody({ lineage }: { lineage: CalculationLineage }) {
           Inputs span more than one fiscal period: {lineage.periods.join(", ")}.
         </p>
       )}
+    </div>
+  );
+}
+
+function SplitAdjustmentDetail({
+  adjustment,
+}: {
+  adjustment: SplitAdjustmentProvenance;
+}) {
+  if (adjustment.status === "unavailable") {
+    return (
+      <p className="mt-1 border-l-2 border-border pl-2 text-[10.5px] text-ink-faint">
+        Split history unavailable; value remains as reported.
+      </p>
+    );
+  }
+
+  if (adjustment.status === "noAdjustment") {
+    return (
+      <p className="mt-1 border-l-2 border-border pl-2 text-[10.5px] text-ink-faint">
+        No split after {formatDate(adjustment.asOf)}; value remains on the current share basis.
+      </p>
+    );
+  }
+
+  const symbol = adjustment.operation === "multiply" ? "×" : "÷";
+
+  return (
+    <div className="mt-1 border-l-2 border-accent/40 pl-2 text-[10.5px] text-ink-faint">
+      <div className="flex flex-wrap gap-x-1">
+        <span>As reported {adjustment.reportedFormatted}</span>
+        <span>
+          {symbol} {adjustment.factor.toLocaleString("en-US")}
+        </span>
+        <span>= split adjusted {adjustment.adjustedFormatted}</span>
+      </div>
+      {adjustment.splits.map((split) => (
+        <div key={`${split.date}-${split.factor}`}>
+          {split.numerator}-for-{split.denominator} effective {formatDate(split.date)} · {split.source}
+        </div>
+      ))}
     </div>
   );
 }

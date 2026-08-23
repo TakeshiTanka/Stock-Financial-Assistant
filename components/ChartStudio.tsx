@@ -278,7 +278,7 @@ export function ChartStudio({
       </aside>
 
       {/* ------------------------------------------------------- canvas */}
-      <div>
+      <div className="min-w-0">
         <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px]">
           <Segmented
             options={[

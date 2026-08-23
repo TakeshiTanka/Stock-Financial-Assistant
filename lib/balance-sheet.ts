@@ -126,6 +126,33 @@ function readAt(
   };
 }
 
+function reportsDebtInAnnualFilings(financials: Financials): boolean {
+  return financials.annual.slice(-3).some(
+    (period) =>
+      financials.facts.totalDebt?.[period.key] !== undefined ||
+      financials.facts.shortTermDebt?.[period.key] !== undefined ||
+      financials.facts.longTermDebt?.[period.key] !== undefined,
+  );
+}
+
+/**
+ * Resolve one reporting-date balance sheet without carrying future or older
+ * values into it. Quarterly analysis uses this strict point-in-time form so
+ * cash, debt, and net debt always describe the same quarter end.
+ */
+export function balanceSheetAt(
+  financials: Financials,
+  period: Period,
+  quarterly: boolean,
+): BalanceSheetSnapshot | null {
+  return readAt(
+    financials,
+    period,
+    quarterly ? "Q:" : "",
+    reportsDebtInAnnualFilings(financials),
+  );
+}
+
 /**
  * The most recent usable balance sheet, preferring the latest quarter.
  *
@@ -159,11 +186,7 @@ export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot
 
   // Whether this filer carries debt at all, judged from its annual filings,
   // which tag far more completely than interim ones.
-  const filerReportsDebt = financials.annual.slice(-3).some(
-    (p) =>
-      financials.facts.shortTermDebt?.[p.key] !== undefined ||
-      financials.facts.longTermDebt?.[p.key] !== undefined,
-  );
+  const filerReportsDebt = reportsDebtInAnnualFilings(financials);
 
   // The primary snapshot is the newest date carrying equity and cash.
   let base: BalanceSheetSnapshot | null = null;
@@ -182,12 +205,18 @@ export function latestBalanceSheet(financials: Financials): BalanceSheetSnapshot
   // own date — an older debt balance against current cash is far closer to the
   // truth than months-old cash, and both dates are shown.
   for (const { period, prefix } of candidates) {
+    // Carry-forward is backward-looking only. A later filing that happens to
+    // omit cash cannot donate a future debt balance to an older cash snapshot.
+    if (period.end > base.asOf) continue;
     const key = `${prefix}${period.key}`;
+    const aggregate = financials.facts.totalDebt?.[key]?.value ?? null;
     const shortTerm = financials.facts.shortTermDebt?.[key]?.value ?? null;
     const longTerm = financials.facts.longTermDebt?.[key]?.value ?? null;
-    if (shortTerm === null && longTerm === null) continue;
+    if (aggregate === null && shortTerm === null && longTerm === null) continue;
 
-    const totalDebt = (shortTerm ?? 0) + (longTerm ?? 0);
+    const get = (lineItem: LineItemKey) => financials.facts[lineItem]?.[key]?.value ?? null;
+    const totalDebt = resolveNetDebt({ get, filerReportsDebt }).totalDebt;
+    if (totalDebt === null) continue;
     return {
       ...base,
       shortTermDebt: shortTerm,

@@ -6,6 +6,7 @@ import {
 } from "@/components/provenance/ProvenanceTable";
 import { loadCompanyOrNotFound } from "@/lib/company-data";
 import { formatMetric } from "@/lib/format";
+import { companySectionMetadata } from "@/lib/metadata";
 import { computeMetricSeries, metricGroups, shareBasisOf } from "@/lib/metrics";
 
 /**
@@ -18,6 +19,10 @@ import { computeMetricSeries, metricGroups, shareBasisOf } from "@/lib/metrics";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "Financial Ratios");
+}
 
 
 export default async function RatiosPage({ params }: { params: Promise<{ ticker: string }> }) {

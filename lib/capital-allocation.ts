@@ -298,6 +298,8 @@ export interface ShareCountHistory {
   years: ShareCountYear[];
   /** 1, 3 and 5 year changes in the diluted count, on the adjusted basis. */
   changes: ShareCountChange[];
+  /** The same exact windows on the as-filed basis, for explicit presentation comparisons. */
+  reportedChanges: ShareCountChange[];
   /** True when any year carries a split factor other than 1. */
   splitAdjusted: boolean;
   /** Whether split history was available at all. */
@@ -306,6 +308,30 @@ export interface ShareCountHistory {
 
 /** Windows the change table reports, in years. */
 const CHANGE_WINDOWS = [1, 3, 5];
+
+function shareCountChanges(diluted: Array<number | null>): ShareCountChange[] {
+  // The most recent year that actually reported a count: a trailing gap must
+  // not make a five-year change silently measure four years.
+  let latestIndex = -1;
+  for (let i = diluted.length - 1; i >= 0; i--) {
+    if (diluted[i] !== null) {
+      latestIndex = i;
+      break;
+    }
+  }
+
+  return CHANGE_WINDOWS.map((window): ShareCountChange => {
+    const fromIndex = latestIndex - window;
+    const to = latestIndex >= 0 ? diluted[latestIndex] : null;
+    const from = fromIndex >= 0 ? diluted[fromIndex] : null;
+    return {
+      years: window,
+      from,
+      to,
+      change: from === null || to === null || from === 0 ? null : to / from - 1,
+    };
+  });
+}
 
 /**
  * Historical share counts, reported and restated.
@@ -344,32 +370,13 @@ export function buildShareCountHistory(
     };
   });
 
-  const diluted = years.map((y) => y.adjusted.sharesDiluted);
-  // The most recent year that actually reported a count — a trailing gap must
-  // not make a 5-year change silently measure four years.
-  let latestIndex = -1;
-  for (let i = diluted.length - 1; i >= 0; i--) {
-    if (diluted[i] !== null) {
-      latestIndex = i;
-      break;
-    }
-  }
-
-  const changes = CHANGE_WINDOWS.map((window): ShareCountChange => {
-    const fromIndex = latestIndex - window;
-    const to = latestIndex >= 0 ? diluted[latestIndex] : null;
-    const from = fromIndex >= 0 ? diluted[fromIndex] : null;
-    return {
-      years: window,
-      from,
-      to,
-      change: from === null || to === null || from === 0 ? null : to / from - 1,
-    };
-  });
+  const changes = shareCountChanges(years.map((year) => year.adjusted.sharesDiluted));
+  const reportedChanges = shareCountChanges(years.map((year) => year.reported.sharesDiluted));
 
   return {
     years,
     changes,
+    reportedChanges,
     splitAdjusted: years.some((y) => y.splitFactor !== 1),
     splitsKnown: splits !== null,
   };

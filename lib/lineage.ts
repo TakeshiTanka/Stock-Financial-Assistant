@@ -43,13 +43,40 @@ export function buildMetricLineage(
         : readPeriod.key
       : read.period;
 
+    const unit =
+      concept?.unit === "USD/shares"
+        ? "perShare"
+        : concept?.unit === "shares"
+          ? "shares"
+          : "USD";
+    const splitAdjustment = read.splitAdjustment
+      ? {
+          asOf: read.splitAdjustment.asOf,
+          operation: read.splitAdjustment.operation,
+          status: read.splitAdjustment.result.status,
+          factor: read.splitAdjustment.result.factor,
+          reportedValue: read.splitAdjustment.result.reported,
+          adjustedValue: read.splitAdjustment.result.adjusted,
+          reportedFormatted: formatLineItem(
+            read.splitAdjustment.result.reported,
+            concept?.unit,
+          ),
+          adjustedFormatted: formatLineItem(
+            read.splitAdjustment.result.adjusted,
+            concept?.unit,
+          ),
+          splits: read.splitAdjustment.result.splits,
+        }
+      : undefined;
+
     return fromFact(concept?.label ?? read.lineItem, read.fact ?? undefined, {
       formatted: formatLineItem(read.fact?.value ?? null, concept?.unit),
-      unit: concept?.unit === "USD/shares" ? "perShare" : concept?.unit === "shares" ? "shares" : "USD",
+      unit,
       lineItem: read.lineItem,
       period: readPeriod ?? undefined,
       periodLabel,
       cik: options.cik,
+      splitAdjustment,
     });
   });
 

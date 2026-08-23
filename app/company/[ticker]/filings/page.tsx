@@ -1,5 +1,6 @@
 import { loadFilings } from "@/lib/company-data";
 import { formatDate } from "@/lib/format";
+import { companySectionMetadata } from "@/lib/metadata";
 
 /**
  * Serve this route from the host's cache for an hour before regenerating.
@@ -11,6 +12,10 @@ import { formatDate } from "@/lib/format";
  * nothing in accuracy.
  */
 export const revalidate = 3600;
+
+export function generateMetadata({ params }: { params: Promise<{ ticker: string }> }) {
+  return companySectionMetadata(params, "SEC Filings");
+}
 
 
 export default async function FilingsPage({ params }: { params: Promise<{ ticker: string }> }) {

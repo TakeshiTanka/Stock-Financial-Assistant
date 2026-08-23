@@ -261,6 +261,24 @@ describe("share count changes are exact", () => {
     assert.equal(byWindow.get(3)!.change, null, "a 3Y change must not be computed from 1 year");
     assert.equal(byWindow.get(5)!.change, null);
   });
+
+  it("keeps reported and split-adjusted change windows distinct", () => {
+    const years = [2023, 2024, 2025];
+    const fin = synthetic(
+      { sharesDiluted: { "2023": value(100), "2024": value(90), "2025": value(160) } },
+      years,
+    );
+    const history = buildShareCountHistory(fin, [{
+      date: "2025-06-01",
+      numerator: 2,
+      denominator: 1,
+      factor: 2,
+      source: "test",
+    }], {});
+
+    assert.ok(Math.abs(history.changes[0].change! - (160 / 180 - 1)) < 1e-12);
+    assert.ok(Math.abs(history.reportedChanges[0].change! - (160 / 90 - 1)) < 1e-12);
+  });
 });
 
 describe("buyback history pairs spend with the adjusted count", () => {

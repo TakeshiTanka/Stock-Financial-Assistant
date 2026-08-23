@@ -19,7 +19,7 @@ import { runDcf } from "../lib/valuation/dcf";
 import { buildScenarios } from "../lib/valuation/scenarios";
 import { buildSensitivityGrid } from "../lib/valuation/sensitivity";
 
-const TICKERS = ["AAPL", "MSFT", "AMZN", "ANET", "AAOI", "ETS"];
+const TICKERS = ["AAPL", "MSFT", "AMZN", "ANET", "AAOI", "ETS", "JPM", "O"];
 
 async function time<T>(fn: () => Promise<T> | T): Promise<[T, number]> {
   const start = performance.now();
@@ -28,24 +28,34 @@ async function time<T>(fn: () => Promise<T> | T): Promise<[T, number]> {
 }
 
 const ms = (n: number) => n.toFixed(0).padStart(7);
+const optionalMs = (n: number | null) => (n === null ? "    n/a" : ms(n));
 
 async function main() {
   console.log(
-    "\nticker  payloadMB  secFetch  normalize   loadCo   ratios   studio      dcf  sensitivity",
+    "\nticker  secJsonMB  secFetch  normalize   loadCo  ratioGrid  lineage   studio      dcf  sensitivity",
   );
-  console.log("-".repeat(92));
+  console.log("-".repeat(103));
 
   for (const ticker of TICKERS) {
     try {
       // Raw SEC fetch and normalization, measured apart from the cached path.
-      const record = await lookupTicker(ticker);
-      const [raw, fetchMs] = await time(() =>
-        secFetchJson<CompanyFacts>(
-          `https://data.sec.gov/api/xbrl/companyfacts/CIK${record!.cik}.json`,
-        ),
-      );
-      const payloadMb = raw ? JSON.stringify(raw).length / 1e6 : 0;
-      const [, normalizeMs] = await time(() => normalizeCompanyFacts(raw!));
+      let payloadMb: number | null = null;
+      let fetchMs: number | null = null;
+      let normalizeMs: number | null = null;
+      try {
+        const record = await lookupTicker(ticker);
+        const [raw, measuredFetchMs] = await time(() =>
+          secFetchJson<CompanyFacts>(
+            `https://data.sec.gov/api/xbrl/companyfacts/CIK${record!.cik}.json`,
+          ),
+        );
+        payloadMb = raw ? JSON.stringify(raw).length / 1e6 : 0;
+        fetchMs = measuredFetchMs;
+        [, normalizeMs] = await time(() => normalizeCompanyFacts(raw!));
+      } catch {
+        // Provider availability is reported independently; cached application
+        // stages remain benchmarkable during an upstream outage.
+      }
 
       // The loader every page actually calls.
       const [data, loadMs] = await time(() => loadCompany(ticker));
@@ -53,25 +63,28 @@ async function main() {
       const periods = fin.annual.slice(-10);
       const basis = shareBasisOf(fin, data.prices?.splits ?? null);
 
-      // Ratios page: lineage for every metric in every period.
+      // Ratios route: values only. Full lineage is fetched on demand.
       const [, ratiosMs] = await time(() =>
         metricGroups().flatMap(({ metrics }) =>
-          metrics.map((m) =>
-            periods.map((p, i) =>
-              buildMetricLineage(m, fin.facts, p, i > 0 ? periods[i - 1] : null, basis, {
-                cik: fin.profile.cik,
-              }),
-            ),
+          metrics.map((metric) =>
+            computeMetricSeries(metric, fin.facts, periods.map((p) => p.key), basis),
           ),
         ),
       );
 
-      // For comparison: the same metrics without lineage.
-      const [, plainMs] = await time(() =>
-        METRICS.map((m) =>
-          computeMetricSeries(m, fin.facts, periods.map((p) => p.key), basis),
-        ),
-      );
+      // One representative on-demand provenance lookup.
+      const [, lineageMs] = await time(() => {
+        const period = periods.at(-1);
+        if (!period) return null;
+        return buildMetricLineage(
+          METRICS.find((metric) => metric.key === "fcfPerShare")!,
+          fin.facts,
+          period,
+          periods.at(-2) ?? null,
+          basis,
+          { cik: fin.profile.cik },
+        );
+      });
 
       const [, studioMs] = await time(() => buildSeriesCatalog(fin, data.prices?.splits ?? null, data.marketCap));
 
@@ -89,9 +102,9 @@ async function main() {
       );
 
       console.log(
-        `${ticker.padEnd(7)}${payloadMb.toFixed(1).padStart(9)}${ms(fetchMs)}${ms(normalizeMs)}` +
-          `${ms(loadMs)}${ms(ratiosMs)}${ms(studioMs)}${ms(dcfMs)}${ms(sensMs)}` +
-          `   (ratios without lineage: ${plainMs.toFixed(0)}ms)`,
+        `${ticker.padEnd(7)}${(payloadMb === null ? "n/a" : payloadMb.toFixed(1)).padStart(9)}` +
+          `${optionalMs(fetchMs)}${optionalMs(normalizeMs)}` +
+          `${ms(loadMs)}${ms(ratiosMs)}${ms(lineageMs)}${ms(studioMs)}${ms(dcfMs)}${ms(sensMs)}`,
       );
     } catch (err) {
       console.log(`${ticker.padEnd(7)}  ERROR ${(err as Error).message}`);

@@ -2,18 +2,36 @@
   "name": "company-research-platform",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev",
-    "dev:clean": "node -e \"require('node:fs').rmSync('.next',{recursive:true,force:true})\" && next dev",
+    "dev:clean": "node -e \"require('node:fs').rmSync('.next-dev',{recursive:true,force:true})\" && next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "node --import tsx --test tests/*.test.ts",
-    "check-data": "tsx scripts/check-data.ts"
+    "check-data": "tsx scripts/check-data.ts",
+    "check:historical-valuation": "tsx scripts/check-historical-valuation.ts",
+    "check:dcf-sensitivity": "tsx scripts/check-dcf-sensitivity.ts",
+    "check:quarterly": "tsx scripts/check-quarterly.ts",
+    "check:workbook-export": "tsx scripts/check-workbook-export.ts",
+    "check:presentation-valuation": "tsx scripts/check-presentation-valuation.ts",
+    "check:presentation-snapshot": "tsx scripts/check-presentation-snapshot.ts",
+    "bench:server": "tsx scripts/bench.ts",
+    "bench:comps": "tsx scripts/bench-comps.ts",
+    "bench:historical-valuation": "tsx scripts/bench-historical-valuation.ts",
+    "bench:dcf-sensitivity": "tsx scripts/bench-dcf-sensitivity.ts",
+    "bench:quarterly": "tsx scripts/bench-quarterly.ts",
+    "bench:workbook-export": "tsx scripts/bench-workbook-export.ts",
+    "bench:payload": "tsx scripts/bench-payload.ts",
+    "bench:payload:check": "tsx scripts/bench-payload.ts --check"
   },
   "dependencies": {
     "echarts": "^6.1.0",
-    "next": "16.2.10",
+    "exceljs": "^4.4.0",
+    "next": "^16.3.1",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
@@ -23,9 +41,14 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "^16.3.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
     "typescript": "^5"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    }
   }
 }

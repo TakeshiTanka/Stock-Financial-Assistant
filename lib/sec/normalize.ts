@@ -1,4 +1,11 @@
-import type { FactTable, LineItemKey, Period } from "@/lib/types";
+import type {
+  FactDerivation,
+  FactDerivationInput,
+  FactTable,
+  FactValue,
+  LineItemKey,
+  Period,
+} from "@/lib/types";
 import { CONCEPTS, type ConceptDef } from "./concepts";
 import { classifyFact, fiscalCalendar } from "./period";
 
@@ -372,12 +379,29 @@ function alignInstant(
  * so Q2's filed figure is really H1. Subtracting the previous quarter's YTD value
  * gives the standalone quarter; Q4 comes from the annual total minus Q3 YTD.
  */
-function alignCumulative(
+interface QuarterlyAlignment {
+  fact: RawFact & { _tag: string };
+  value: number;
+  start?: string;
+  end?: string;
+  derived: boolean;
+  derivation?: {
+    method: FactDerivation["method"];
+    formula: string;
+    inputs: Array<{
+      label: string;
+      period: string;
+      fact: RawFact & { _tag: string };
+    }>;
+  };
+}
+
+function alignQuarterlyAdditive(
   facts: Array<RawFact & { _tag: string }>,
   period: Period,
   quarterlyPeriods: Period[],
   fiscalYearStartFor: (end: string) => string | null,
-): { fact: RawFact & { _tag: string }; value: number; derived: boolean } | null {
+): QuarterlyAlignment | null {
   const ytdAt = (target: Period) => {
     // Only genuine year-to-date spans qualify. Taking the longest span ending
     // on the date would pick a trailing-twelve-month fact where a filer reports
@@ -389,14 +413,65 @@ function alignCumulative(
       return type === "ytd" || type === "quarter";
     });
     if (!matches.length) return null;
-    return matches.reduce((longest, f) =>
-      (durationDays(f) ?? 0) > (durationDays(longest) ?? 0) ? f : longest,
+    const longestDuration = Math.max(...matches.map((fact) => durationDays(fact) ?? 0));
+    return pickAsReported(
+      matches.filter((fact) => (durationDays(fact) ?? 0) === longestDuration),
     );
   };
 
   // A discrete ~90-day fact, if the filer happened to provide one.
-  const discrete = alignDuration(facts, period, { minDays: 80, maxDays: 100, tolerance: 20 });
-  if (discrete) return { fact: discrete, value: discrete.val, derived: false };
+  const discrete = alignDuration(facts, period, {
+    minDays: 80,
+    maxDays: 100,
+    tolerance: 20,
+    require: ["quarter"],
+  });
+  if (discrete) {
+    return {
+      fact: discrete,
+      value: discrete.val,
+      start: discrete.start,
+      end: discrete.end,
+      derived: false,
+    };
+  }
+
+  // A fourth quarter is never inferred from calendar dates. It belongs to the
+  // filer's fiscal year and is reconstructed only from same-tag contexts with
+  // an identical fiscal-year start: FY less the filed nine-month YTD amount.
+  if (period.fiscalPeriod === "Q4") {
+    const annual = alignDuration(facts, period, {
+      minDays: 340,
+      maxDays: 380,
+      tolerance: 20,
+      require: ["annual"],
+    });
+    const q3 = quarterlyPeriods.find(
+      (candidate) =>
+        candidate.fiscalYear === period.fiscalYear && candidate.fiscalPeriod === "Q3",
+    );
+    const nineMonths = q3 ? ytdAt(q3) : null;
+    if (!annual || !q3 || !nineMonths || !annual.start || annual.start !== nineMonths.start) {
+      return null;
+    }
+    const start = new Date(`${q3.end}T00:00:00Z`);
+    start.setUTCDate(start.getUTCDate() + 1);
+    return {
+      fact: annual,
+      value: annual.val - nineMonths.val,
+      start: start.toISOString().slice(0, 10),
+      end: annual.end,
+      derived: true,
+      derivation: {
+        method: "fiscalYearLessYtd",
+        formula: "Full fiscal year - nine months YTD",
+        inputs: [
+          { label: "Full fiscal year", period: `FY${period.fiscalYear}`, fact: annual },
+          { label: "Nine months YTD", period: `${period.fiscalYear}-Q3 YTD`, fact: nineMonths },
+        ],
+      },
+    };
+  }
 
   const current = ytdAt(period);
   if (!current) return null;
@@ -405,12 +480,55 @@ function alignCumulative(
   const previous = index > 0 ? quarterlyPeriods[index - 1] : null;
   // Q1 is already standalone: its YTD span is the quarter itself.
   if (!previous || previous.fiscalYear !== period.fiscalYear) {
-    return { fact: current, value: current.val, derived: false };
+    return {
+      fact: current,
+      value: current.val,
+      start: current.start,
+      end: current.end,
+      derived: false,
+    };
   }
 
   const prior = ytdAt(previous);
-  if (!prior) return null;
-  return { fact: current, value: current.val - prior.val, derived: true };
+  if (!prior || !current.start || current.start !== prior.start) return null;
+  const start = new Date(`${previous.end}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() + 1);
+  return {
+    fact: current,
+    value: current.val - prior.val,
+    start: start.toISOString().slice(0, 10),
+    end: current.end,
+    derived: true,
+    derivation: {
+      method: "ytdDifference",
+      formula: `${period.fiscalPeriod} YTD - ${previous.fiscalPeriod} YTD`,
+      inputs: [
+        { label: `${period.fiscalPeriod} YTD`, period: `${period.key} YTD`, fact: current },
+        { label: `${previous.fiscalPeriod} YTD`, period: `${previous.key} YTD`, fact: prior },
+      ],
+    },
+  };
+}
+
+function serializeDerivation(
+  alignment: QuarterlyAlignment,
+  negate: boolean,
+): FactDerivation | undefined {
+  if (!alignment.derivation) return undefined;
+  const inputs: FactDerivationInput[] = alignment.derivation.inputs.map(
+    ({ label, period, fact }) => ({
+      label,
+      period,
+      value: negate ? -fact.val : fact.val,
+      tag: fact._tag,
+      start: fact.start,
+      end: fact.end,
+      form: fact.form,
+      filed: fact.filed,
+      accession: fact.accn,
+    }),
+  );
+  return { ...alignment.derivation, inputs };
 }
 
 export interface NormalizeResult {
@@ -434,7 +552,7 @@ export function normalizeCompanyFacts(
     const groups = gatherByTag(companyFacts, concept);
     if (!groups.length) continue;
 
-    const series: Record<string, { value: number; tag: string; start?: string; end?: string; form?: string; filed?: string; accession?: string; derived?: boolean }> = {};
+    const series: Record<string, FactValue> = {};
 
     for (const period of annual) {
       const match = firstByPriority(groups, (raw) =>
@@ -472,18 +590,21 @@ export function normalizeCompanyFacts(
         continue;
       }
 
-      if (concept.cumulative) {
-        const result = firstByPriority(groups, (raw) => alignCumulative(raw, period, quarterly, fiscalYearStartFor));
+      if (concept.cumulative || concept.quarterlyDerivation === "additive") {
+        const result = firstByPriority(groups, (raw) =>
+          alignQuarterlyAdditive(raw, period, quarterly, fiscalYearStartFor),
+        );
         if (result) {
           series[key] = {
             value: concept.negate ? -result.value : result.value,
             tag: result.fact._tag,
-            start: result.fact.start,
-            end: result.fact.end,
+            start: result.start,
+            end: result.end,
             form: result.fact.form,
             filed: result.fact.filed,
             accession: result.fact.accn,
             derived: result.derived,
+            derivation: serializeDerivation(result, Boolean(concept.negate)),
           };
         }
         continue;
@@ -508,51 +629,8 @@ export function normalizeCompanyFacts(
     if (Object.keys(series).length) facts[concept.key] = series;
   }
 
-  deriveFourthQuarters(facts, annual, quarterly);
   fillDerivedLineItems(facts, [...annual.map((p) => p.key), ...quarterly.map((p) => `Q:${p.key}`)]);
   return { annual, quarterly, facts };
-}
-
-/**
- * Back out Q4 for income-statement lines, which filers never report directly
- * because there is no fourth 10-Q: Q4 = full year − (Q1 + Q2 + Q3). Cash flow
- * lines already resolve through the year-to-date differencing path, and balance
- * sheet instants come straight from the year-end snapshot.
- */
-function deriveFourthQuarters(facts: FactTable, annual: Period[], quarterly: Period[]) {
-  for (const concept of CONCEPTS) {
-    if (concept.kind !== "duration" || concept.cumulative) continue;
-    // Per-share and share-count figures don't sum across quarters.
-    if (concept.unit === "USD/shares" || concept.unit === "shares") continue;
-
-    const series = facts[concept.key];
-    if (!series) continue;
-
-    for (const year of annual) {
-      const q4Key = `Q:${year.fiscalYear}-Q4`;
-      if (series[q4Key] !== undefined) continue;
-
-      const fullYear = series[year.key];
-      if (fullYear === undefined) continue;
-
-      const interim = quarterly.filter(
-        (p) => p.fiscalYear === year.fiscalYear && p.fiscalPeriod !== "Q4",
-      );
-      if (interim.length !== 3) continue;
-
-      const values = interim.map((p) => series[`Q:${p.key}`]?.value);
-      if (values.some((v) => v === undefined)) continue;
-
-      series[q4Key] = {
-        value: fullYear.value - (values as number[]).reduce((a, b) => a + b, 0),
-        tag: `${fullYear.tag} (FY − Q1..Q3)`,
-        form: fullYear.form,
-        filed: fullYear.filed,
-        accession: fullYear.accession,
-        derived: true,
-      };
-    }
-  }
 }
 
 /**

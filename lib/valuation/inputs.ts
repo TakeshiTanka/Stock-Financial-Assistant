@@ -7,6 +7,7 @@
  */
 
 import type { CompanyData } from "@/lib/company-data";
+import { filerReportsDebt, resolveNetDebt } from "@/lib/metrics";
 import type { Financials, LineItemKey } from "@/lib/types";
 import { classifyCompany } from "./classification";
 import { resolveValuationShares } from "./shares";
@@ -77,8 +78,8 @@ export function buildHistory(fin: Financials, years = 5): HistoricalYear[] {
     const taxRate = pretax !== null && pretax > 0 && tax !== null ? tax / pretax : null;
     const nopat = ebit !== null && taxRate !== null ? ebit - (ebit > 0 ? ebit * taxRate : 0) : null;
     const ufcf =
-      nopat !== null && da !== null && capex !== null
-        ? nopat + da - capex - (changeInNwc ?? 0)
+      nopat !== null && da !== null && capex !== null && changeInNwc !== null
+        ? nopat + da - capex - changeInNwc
         : null;
 
     return {
@@ -276,7 +277,10 @@ export function buildWaccInputs(
   const openingDebt =
     previous === undefined
       ? null
-      : (get("shortTermDebt", previous.key) ?? 0) + (get("longTermDebt", previous.key) ?? 0) || null;
+      : resolveNetDebt({
+          get: (key) => get(key, previous.key),
+          filerReportsDebt: filerReportsDebt(financials.facts),
+        }).totalDebt;
 
   const costOfDebt = impliedCostOfDebt(interestExpense, openingDebt, closingDebt);
 

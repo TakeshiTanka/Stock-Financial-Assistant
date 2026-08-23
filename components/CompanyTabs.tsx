@@ -7,10 +7,14 @@ const TABS = [
   { segment: "", label: "Overview" },
   { segment: "financials", label: "Financials" },
   { segment: "ratios", label: "Ratios" },
-  { segment: "capital", label: "Capital" },
+  { segment: "capital", label: "Capital Allocation" },
   { segment: "valuation", label: "Valuation" },
+  { segment: "valuation-history", label: "Valuation History" },
+  { segment: "comps", label: "Comps" },
   { segment: "charts", label: "Chart Studio" },
   { segment: "filings", label: "Filings" },
+  { segment: "tear-sheet", label: "Tear Sheet" },
+  { segment: "presentation", label: "Presentation" },
 ];
 
 export function CompanyTabs({ ticker }: { ticker: string }) {
@@ -18,7 +22,10 @@ export function CompanyTabs({ ticker }: { ticker: string }) {
   const base = `/company/${ticker}`;
 
   return (
-    <nav className="flex gap-0.5 overflow-x-auto border-b border-border" aria-label="Company sections">
+    <nav
+      className="company-chrome scrollbar-none flex gap-0.5 overflow-x-auto border-b border-border"
+      aria-label="Company research sections"
+    >
       {TABS.map((tab) => {
         const href = tab.segment ? `${base}/${tab.segment}` : base;
         const active = tab.segment

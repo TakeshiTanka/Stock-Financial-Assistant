@@ -109,8 +109,11 @@ export function resolveValuationShares(
    * between the reporting date and now would otherwise produce a per-share
    * value wrong by the split factor.
    */
-  const onCurrentBasis = (value: number, asOf: string | null | undefined) => {
-    if (!asOf) return { value, note: undefined as string | undefined };
+  const onCurrentBasis = (
+    value: number,
+    asOf: string | null | undefined,
+  ): { value: number; note: string | undefined } => {
+    if (!asOf) return { value, note: undefined };
     const adjusted = adjustShareCount(value, splits, asOf);
     return {
       value: adjusted.adjusted ?? value,

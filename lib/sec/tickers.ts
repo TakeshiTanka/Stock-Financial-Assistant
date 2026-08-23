@@ -1,4 +1,14 @@
-import { ONE_WEEK, readCache, readCacheStale, writeCache } from "@/lib/cache";
+import { unstable_cache } from "next/cache";
+import {
+  CACHE_VERSION,
+  ONE_WEEK,
+  THIRTY_DAYS,
+  readCache,
+  readCacheStale,
+  writeCache,
+} from "@/lib/cache";
+import { withNextDataCache } from "@/lib/next-data-cache";
+import { SingleFlight } from "@/lib/single-flight";
 import type { TickerRecord } from "@/lib/types";
 import { secFetchJson } from "./client";
 import { overrideForTicker } from "./entity-overrides";
@@ -13,6 +23,14 @@ const CACHE_NS = "sec";
 const CACHE_KEY = "company_tickers";
 
 let memo: TickerRecord[] | null = null;
+const tickerFlight = new SingleFlight();
+
+export class TickerDirectoryUnavailableError extends Error {
+  constructor() {
+    super("SEC ticker directory is temporarily unavailable");
+    this.name = "TickerDirectoryUnavailableError";
+  }
+}
 
 function toRecords(raw: Record<string, RawTickerEntry>): TickerRecord[] {
   return Object.values(raw)
@@ -27,12 +45,21 @@ function toRecords(raw: Record<string, RawTickerEntry>): TickerRecord[] {
 /** The full list of SEC-registered tickers (~10k). One small file, cached a week. */
 export async function loadTickers(): Promise<TickerRecord[]> {
   if (memo) return memo;
+  memo = await tickerFlight.run("directory", () =>
+    withNextDataCache(loadTickerDirectoryShared, loadTickerDirectory),
+  );
+  return memo;
+}
 
+const loadTickerDirectoryShared = unstable_cache(
+  loadTickerDirectory,
+  [CACHE_VERSION, "ticker-directory"],
+  { revalidate: ONE_WEEK / 1_000, tags: ["ticker-directory"] },
+);
+
+async function loadTickerDirectory(): Promise<TickerRecord[]> {
   const cached = await readCache<TickerRecord[]>(CACHE_NS, CACHE_KEY, ONE_WEEK);
-  if (cached) {
-    memo = cached;
-    return memo;
-  }
+  if (cached) return cached;
 
   try {
     const raw = await secFetchJson<Record<string, RawTickerEntry>>(
@@ -41,16 +68,15 @@ export async function loadTickers(): Promise<TickerRecord[]> {
     if (raw) {
       const records = toRecords(raw);
       await writeCache(CACHE_NS, CACHE_KEY, records);
-      memo = records;
-      return memo;
+      return records;
     }
   } catch {
     // Fall through to a stale copy rather than failing search entirely.
   }
 
-  const stale = await readCacheStale<TickerRecord[]>(CACHE_NS, CACHE_KEY);
-  memo = stale ?? [];
-  return memo;
+  const stale = await readCacheStale<TickerRecord[]>(CACHE_NS, CACHE_KEY, THIRTY_DAYS);
+  if (stale) return stale;
+  throw new TickerDirectoryUnavailableError();
 }
 
 /**
@@ -64,9 +90,10 @@ function normalizeSymbol(symbol: string): string {
 export async function lookupTicker(symbol: string): Promise<TickerRecord | null> {
   const records = await loadTickers();
   const target = symbol.toUpperCase();
+  const normalized = normalizeSymbol(symbol);
 
   const exact = records.find((r) => r.ticker === target);
-  const loose = exact ?? records.find((r) => normalizeSymbol(r.ticker) === normalizeSymbol(symbol));
+  const loose = exact ?? records.find((r) => normalizeSymbol(r.ticker) === normalized);
   if (!loose) return null;
 
   // Redirect to the predecessor entity when a reorganization has moved the

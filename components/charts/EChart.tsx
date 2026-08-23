@@ -1,32 +1,17 @@
 "use client";
 
-import { BarChart, LineChart } from "echarts/charts";
-import {
-  GraphicComponent,
-  GridComponent,
-  LegendComponent,
-  TitleComponent,
-  TooltipComponent,
-} from "echarts/components";
-import * as echarts from "echarts/core";
-import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
+import type { ECharts, EChartsCoreOption } from "echarts/core";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 
-// Registering only what's used keeps the client bundle far smaller than the
-// full echarts build.
-echarts.use([
-  BarChart,
-  LineChart,
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  TitleComponent,
-  GraphicComponent,
-  CanvasRenderer,
-  SVGRenderer,
-]);
+type EChartsRuntime = typeof import("echarts/core");
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+let runtimePromise: Promise<EChartsRuntime> | null = null;
+
+function loadECharts(): Promise<EChartsRuntime> {
+  runtimePromise ??= import("./echarts-runtime").then(({ echarts }) => echarts);
+  return runtimePromise;
+}
+
 export interface ChartHandle {
   /** PNG data URL at the given device-pixel ratio — 3 is crisp on projectors. */
   toPng: (pixelRatio?: number) => string | null;
@@ -36,41 +21,67 @@ export interface ChartHandle {
 
 export const EChart = forwardRef<
   ChartHandle,
-  { option: Record<string, any>; className?: string; style?: React.CSSProperties }
->(function EChart({ option, className, style }, ref) {
+  {
+    option: EChartsCoreOption;
+    className?: string;
+    style?: React.CSSProperties;
+    renderer?: "canvas" | "svg";
+    ariaLabel?: string;
+  }
+>(function EChart({ option, className, style, renderer = "canvas", ariaLabel }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const chartRef = useRef<echarts.ECharts | null>(null);
+    const chartRef = useRef<ECharts | null>(null);
+    const runtimeRef = useRef<EChartsRuntime | null>(null);
     const optionRef = useRef(option);
     optionRef.current = option;
 
     useEffect(() => {
       if (!containerRef.current) return;
-      const chart = echarts.init(containerRef.current, null, { renderer: "canvas" });
-      chartRef.current = chart;
+      const container = containerRef.current;
+      container.dataset.chartReady = "false";
+      let cancelled = false;
+      let chart: ECharts | null = null;
+      let observer: ResizeObserver | null = null;
+      let markReady: (() => void) | null = null;
 
-      // ResizeObserver rather than a window listener: the chart also has to
-      // respond when a side panel opens and changes its container width.
-      //
-      // Dimensions are passed explicitly from the observed rect. ECharts
-      // otherwise keeps whatever size it measured at init — which, for a chart
-      // mounted before the grid has laid out, is far narrower than the final
-      // container, and nothing later corrects it.
-      const observer = new ResizeObserver((entries) => {
-        const { width, height } = entries[0].contentRect;
-        if (width > 0 && height > 0) chart.resize({ width, height });
+      void loadECharts().then((echarts) => {
+        if (cancelled || !containerRef.current) return;
+        runtimeRef.current = echarts;
+        chart = echarts.init(containerRef.current, null, { renderer });
+        chartRef.current = chart;
+
+        markReady = () => {
+          container.dataset.chartReady = "true";
+          container.dispatchEvent(new CustomEvent("research-chart-ready", { bubbles: true }));
+          container.dispatchEvent(new CustomEvent("tear-sheet-chart-ready", { bubbles: true }));
+        };
+        chart.on("finished", markReady);
+
+        // ResizeObserver rather than a window listener: the chart also has to
+        // respond when a side panel opens and changes its container width.
+        observer = new ResizeObserver((entries) => {
+          const { width, height } = entries[0].contentRect;
+          if (width > 0 && height > 0) chart?.resize({ width, height });
+        });
+        observer.observe(containerRef.current);
+
+        // The option effect may run before the deferred runtime is available.
+        chart.setOption(optionRef.current, true);
       });
-      observer.observe(containerRef.current);
 
       return () => {
-        observer.disconnect();
-        chart.dispose();
+        cancelled = true;
+        if (chart && markReady) chart.off("finished", markReady);
+        observer?.disconnect();
+        chart?.dispose();
         chartRef.current = null;
       };
-    }, []);
+    }, [renderer]);
 
     useEffect(() => {
       // `true` replaces the option outright, so removing a series or switching
       // chart type can't leave remnants of the previous render behind.
+      if (containerRef.current) containerRef.current.dataset.chartReady = "false";
       chartRef.current?.setOption(option, true);
     }, [option]);
 
@@ -86,7 +97,8 @@ export const EChart = forwardRef<
       },
       toSvg: () => {
         const source = containerRef.current;
-        if (!source) return null;
+        const echarts = runtimeRef.current;
+        if (!source || !echarts) return null;
         // The live chart renders to canvas; vector output needs a second,
         // off-screen instance using the SVG renderer at the same dimensions.
         const holder = document.createElement("div");
@@ -104,5 +116,14 @@ export const EChart = forwardRef<
       },
     }));
 
-    return <div ref={containerRef} className={className} style={style} />;
+    return (
+      <div
+        ref={containerRef}
+        className={className}
+        style={style}
+        role={ariaLabel ? "img" : undefined}
+        aria-label={ariaLabel}
+        data-echart="true"
+      />
+    );
 });

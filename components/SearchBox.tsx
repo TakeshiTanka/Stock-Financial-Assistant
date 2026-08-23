@@ -1,15 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { TickerRecord } from "@/lib/types";
 
 export function SearchBox({ autoFocus = false, large = false }: { autoFocus?: boolean; large?: boolean }) {
   const router = useRouter();
+  const listboxId = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TickerRecord[]>([]);
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Derived rather than cleared in the effect: an empty query has no results by
@@ -24,15 +26,22 @@ export function SearchBox({ autoFocus = false, large = false }: { autoFocus?: bo
     // in-flight requests so a slow earlier response can't overwrite a newer one.
     const controller = new AbortController();
     const timer = setTimeout(async () => {
+      setStatus("loading");
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`, {
           signal: controller.signal,
         });
-        const data = await res.json();
-        setResults(data.results ?? []);
+        if (!res.ok) throw new Error("search unavailable");
+        const data = (await res.json()) as { results?: TickerRecord[] };
+        const nextResults = data.results ?? [];
+        setResults(nextResults);
+        setStatus(nextResults.length ? "ready" : "empty");
         setHighlighted(0);
       } catch {
-        // Aborted or offline — leave the previous results in place.
+        if (!controller.signal.aborted) {
+          setResults([]);
+          setStatus("error");
+        }
       }
     }, 140);
 
@@ -83,21 +92,37 @@ export function SearchBox({ autoFocus = false, large = false }: { autoFocus?: bo
         onChange={(e) => {
           setQuery(e.target.value);
           setOpen(true);
+          setStatus("idle");
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         placeholder="Search ticker or company…"
         aria-label="Search for a company by ticker or name"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open && visible.length > 0}
+        aria-controls={listboxId}
+        aria-activedescendant={
+          open && visible.length ? `${listboxId}-option-${highlighted}` : undefined
+        }
+        aria-busy={status === "loading"}
         className={`w-full rounded-md border border-border bg-surface text-ink placeholder:text-ink-faint outline-none transition-colors focus:border-accent ${
           large ? "px-4 py-3 text-[15px]" : "px-3 py-1.5 text-[13px]"
         }`}
       />
 
       {open && visible.length > 0 && (
-        <ul className="absolute left-0 right-0 top-full z-50 mt-1 max-h-80 overflow-auto rounded-md border border-border bg-raised py-1 shadow-lg">
+        <ul
+          id={listboxId}
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-80 overflow-auto rounded-md border border-border bg-raised py-1 shadow-lg"
+        >
           {visible.map((r, i) => (
-            <li key={r.cik + r.ticker}>
+            <li key={r.cik + r.ticker} role="presentation">
               <button
+                id={`${listboxId}-option-${i}`}
+                role="option"
+                aria-selected={i === highlighted}
                 type="button"
                 onMouseEnter={() => setHighlighted(i)}
                 onClick={() => go(r.ticker)}
@@ -112,6 +137,26 @@ export function SearchBox({ autoFocus = false, large = false }: { autoFocus?: bo
           ))}
         </ul>
       )}
+
+      {open && query.trim() && status === "error" && (
+        <p
+          role="status"
+          className="absolute left-0 right-0 top-full z-50 mt-1 rounded border border-border bg-raised px-3 py-2 text-[12px] text-ink-muted shadow-lg"
+        >
+          Search is temporarily unavailable. Enter a ticker directly.
+        </p>
+      )}
+      {open && query.trim() && status === "empty" && (
+        <p
+          role="status"
+          className="absolute left-0 right-0 top-full z-50 mt-1 rounded border border-border bg-raised px-3 py-2 text-[12px] text-ink-muted shadow-lg"
+        >
+          No supported SEC filer matched this search.
+        </p>
+      )}
+      <span className="sr-only" role="status" aria-live="polite">
+        {status === "loading" ? "Searching companies" : ""}
+      </span>
     </div>
   );
 }

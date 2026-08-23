@@ -29,10 +29,13 @@ export interface CompanyData {
  * request instead of each fetching independently.
  */
 export const loadCompany = cache(async (ticker: string): Promise<CompanyData> => {
+  const symbol = ticker.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) throw new TickerNotFoundError(symbol);
+
   const [financials, prices] = await Promise.all([
-    getFinancials(ticker),
+    getFinancials(symbol),
     // A price outage must not take down the financials, which are the point.
-    getPriceHistory(ticker).catch(() => null),
+    getPriceHistory(symbol).catch(() => null),
   ]);
 
   const latestAnnual = financials.annual.at(-1)?.key ?? null;
@@ -90,9 +93,5 @@ export async function loadCompanyOrNotFound(ticker: string): Promise<CompanyData
 }
 
 export const loadFilings = cache(async (ticker: string) => {
-  try {
-    return await getFilings(ticker);
-  } catch {
-    return [];
-  }
+  return getFilings(ticker);
 });
